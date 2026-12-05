@@ -40,6 +40,22 @@ If you cannot install Torch or fetch the weights on the demo machine, add
 [`examples/agentwatch-e2e.synthetic.json`](../examples/agentwatch-e2e.synthetic.json)
 recording from actual pinned Timestral CPU inference. It is not a new inference.
 
+## One hosted Large 4 call without Langfuse
+
+With `MISTRAL_API_KEY` already exported locally, run:
+
+```sh
+python rehearsal_synthetic.py --large4-no-langfuse
+```
+
+This reuses the recorded pinned Timestral result, skips the dashboard and
+local inference, and uses no Langfuse, ClickHouse or SQLite. Part B validates
+the response. It sends at most one POST (768 max output tokens), with no retry,
+redirect or fallback. A successful response is labelled
+**SYNTHETIC INPUT / REAL LARGE 4 INFERENCE**. The private local report includes
+the recommendation; nothing is registered or approved. No trace is produced.
+Do not rerun after an ambiguous timeout without checking usage.
+
 ## Optional one hosted Large 4 call and Langfuse trace
 
 Set these variables in the local environment, without copying values to chat,

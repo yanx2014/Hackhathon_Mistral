@@ -81,3 +81,34 @@ def test_failure_does_not_retry():
             remote(_context())
         connector.return_value.request.assert_called_once()
         response.read.assert_not_called()
+
+
+def test_no_langfuse_cli_uses_only_recording_and_one_request(tmp_path, monkeypatch, capsys):
+    import os
+    import sys
+    from rehearsal_synthetic import main
+
+    monkeypatch.setattr(sys, "argv", ["rehearsal_synthetic.py", "--large4-no-langfuse"])
+    monkeypatch.setitem(sys.modules, "langfuse", None)
+    monkeypatch.setitem(sys.modules, "clickhouse_connect", None)
+    monkeypatch.setenv("MISTRAL_API_KEY", "unit-test-placeholder")
+    with patch("rehearsal_synthetic.tempfile.mkdtemp", return_value=str(tmp_path)), \
+         patch("rehearsal_synthetic.logging.disable"), \
+         patch("rehearsal_synthetic.check_dashboard", side_effect=AssertionError("dashboard invoked")), \
+         patch("rehearsal_synthetic.run_synthetic_forecast", side_effect=AssertionError("Timestral invoked")), \
+         patch("rehearsal_synthetic.http.client.HTTPSConnection") as connector:
+        response = connector.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({
+            "model": LARGE4,
+            "choices": [{"message": {"content": '{"action":"ROLLBACK_PROMPT","reason":"toy cost"}'}}],
+        }).encode()
+        assert main() == 0
+        connector.return_value.request.assert_called_once()
+    report = json.loads((tmp_path / "report.synthetic.json").read_text())
+    assert report["timestral"] == "recorded_real_inference"
+    assert report["large4"]["label"] == "SYNTHETIC INPUT / REAL LARGE 4 INFERENCE"
+    assert report["large4"]["attempts"] == 1
+    assert report["large4"]["recommendation"]["action"] == "ROLLBACK_PROMPT"
+    assert "trace_id" not in report["large4"]
+    assert os.environ["MISTRAL_API_KEY"] not in capsys.readouterr().out

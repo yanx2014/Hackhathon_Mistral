@@ -8,6 +8,7 @@ import logging
 import os
 import tempfile
 import time
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -119,9 +120,19 @@ def check_dashboard(proof, sandbox):
 
 
 class Large4Once:
-    """One HTTP request, one scoped Langfuse trace, no redirect, retry, or model fallback."""
+    """One HTTP request, optionally traced; no redirect, retry, or model fallback."""
 
-    def __init__(self):
+    def __init__(self, *, with_langfuse=True):
+        self.attempts = 0
+        self.trace_id = None
+        self.response_model = None
+        self.usage = None
+        if not with_langfuse:
+            self.key = os.getenv("MISTRAL_API_KEY")
+            if not self.key:
+                raise ValueError("Missing environment variables: MISTRAL_API_KEY")
+            self.lf = None
+            return
         names = ("MISTRAL_API_KEY", "AGENTWATCH_REHEARSAL_LANGFUSE_PUBLIC_KEY",
                  "AGENTWATCH_REHEARSAL_LANGFUSE_SECRET_KEY", "AGENTWATCH_REHEARSAL_LANGFUSE_BASE_URL")
         missing = [k for k in names if not os.getenv(k)]
@@ -136,10 +147,6 @@ class Large4Once:
                            environment="agentwatch-synthetic-rehearsal", timeout=10)
         if not self.lf.auth_check():
             raise ValueError("Rehearsal Langfuse authentication failed")
-        self.attempts = 0
-        self.trace_id = None
-        self.response_model = None
-        self.usage = None
 
     def __call__(self, context):
         if self.attempts:
@@ -149,12 +156,17 @@ class Large4Once:
                      + json.dumps(context, allow_nan=False)}]
         payload = json.dumps({"model": LARGE4, "messages": messages, "max_tokens": MAX_TOKENS,
                               "reasoning_effort": "low", "response_format": {"type": "json_object"}})
-        with self.lf.start_as_current_observation(
-            name="SYNTHETIC AgentWatch supervisor rehearsal", as_type="generation", model=LARGE4,
-            metadata={"synthetic": True, "agent_role": "supervisor", "forecast_id": context["forecast"]["forecast_id"]},
-            input=messages[-1]["content"],
-        ) as span:
-            self.trace_id = span.trace_id
+        scope = nullcontext()
+        if self.lf is not None:
+            scope = self.lf.start_as_current_observation(
+                name="SYNTHETIC AgentWatch supervisor rehearsal", as_type="generation", model=LARGE4,
+                metadata={"synthetic": True, "agent_role": "supervisor",
+                          "forecast_id": context["forecast"]["forecast_id"]},
+                input=messages[-1]["content"],
+            )
+        with scope as span:
+            if span is not None:
+                self.trace_id = span.trace_id
             conn = http.client.HTTPSConnection("api.mistral.ai", timeout=45)
             try:
                 self.attempts += 1   # even a timeout consumes the single allowed attempt
@@ -175,11 +187,12 @@ class Large4Once:
             result = json.loads(content)
             from src.supervisor.supervisor import validate_decision
             validate_decision(result, context)
-            span.update(output=result, usage_details={
-                name: self.usage[key] for name, key in
-                (("input", "prompt_tokens"), ("output", "completion_tokens"), ("total", "total_tokens"))
-                if key in self.usage
-            })
+            if span is not None:
+                span.update(output=result, usage_details={
+                    name: self.usage[key] for name, key in
+                    (("input", "prompt_tokens"), ("output", "completion_tokens"), ("total", "total_tokens"))
+                    if key in self.usage
+                })
             return result
 
     def readback(self):
@@ -197,7 +210,10 @@ class Large4Once:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--large4", action="store_true", help="explicitly allow one hosted Large 4 call")
+    hosted = parser.add_mutually_exclusive_group()
+    hosted.add_argument("--large4", action="store_true", help="one hosted Large 4 call with isolated Langfuse")
+    hosted.add_argument("--large4-no-langfuse", action="store_true",
+                        help="one hosted Large 4 call on recorded synthetic data, no telemetry")
     parser.add_argument("--recorded-timestral", action="store_true",
                         help="use repository recording from actual pinned Timestral, no local inference")
     args = parser.parse_args()
@@ -208,15 +224,17 @@ def main():
     report = {"label": "SYNTHETIC", "worker_side_execution": False, "large4": {"status": "not requested"}}
     exit_code = 0
     try:
-        proof = forecast_evidence(args.recorded_timestral)
+        recorded = args.recorded_timestral or args.large4_no_langfuse
+        proof = forecast_evidence(recorded)
         report.update(proof)
-        report["timestral"] = "recorded_real_inference" if args.recorded_timestral else "actual_local_inference"
-        with tempfile.TemporaryDirectory(prefix="agentwatch-synthetic-sqlite-") as tmp:
-            report["dashboard_simulated_decisions"] = check_dashboard(proof, Path(tmp))
-        if args.large4:
+        report["timestral"] = "recorded_real_inference" if recorded else "actual_local_inference"
+        if not args.large4_no_langfuse:
+            with tempfile.TemporaryDirectory(prefix="agentwatch-synthetic-sqlite-") as tmp:
+                report["dashboard_simulated_decisions"] = check_dashboard(proof, Path(tmp))
+        if args.large4 or args.large4_no_langfuse:
             remote = None
             try:
-                remote = Large4Once()
+                remote = Large4Once(with_langfuse=not args.large4_no_langfuse)
                 context, evaluations = decision_inputs(proof)
                 rec = recommend(proof["part_b_projection_synthetic"], context,
                                 evaluations=evaluations, min_quality_samples=10, decider=remote)
@@ -229,7 +247,15 @@ def main():
                 ):
                     report["large4"]["detail"] = str(exc)
                 exit_code = 2
-            if remote is not None:
+            if args.large4_no_langfuse:
+                report["large4"].update(
+                    mode="no_langfuse", attempts=remote.attempts if remote else 0,
+                    max_tokens=MAX_TOKENS, model=remote.response_model if remote else None,
+                    usage=remote.usage if remote else None,
+                )
+                if report["large4"]["status"] == "validated":
+                    report["large4"]["label"] = "SYNTHETIC INPUT / REAL LARGE 4 INFERENCE"
+            elif remote is not None:
                 report["large4"].update(attempts=remote.attempts, max_tokens=MAX_TOKENS,
                                         model=remote.response_model, usage=remote.usage, trace_id=remote.trace_id)
                 try:
