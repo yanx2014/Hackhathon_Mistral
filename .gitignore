@@ -1,0 +1,102 @@
+# --- Secrets & environment variables ---
+.env
+.env.*
+!.env.example
+
+secrets/
+credentials/
+credentials.json
+service-account*.json
+secrets.toml
+
+# --- Private keys & certificates ---
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+
+# --- Python virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- Python cache & build ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# --- Testing & coverage ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# --- Streamlit secrets ---
+.streamlit/secrets.toml
+
+# --- Mistral & Langfuse local credentials ---
+.mistral/
+.langfuse/
+
+# --- ClickHouse local data ---
+.clickhouse/
+clickhouse-data/
+clickhouse-logs/
+
+# --- Timestral model weights & cache ---
+.cache/
+models/weights/
+checkpoints/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+
+# --- Local databases ---
+*.db
+*.sqlite
+*.sqlite3
+*.duckdb
+
+# --- Private data & traces ---
+data/raw/
+data/private/
+data/exports/
+traces/
+logs/
+*.log
+
+# --- Jupyter Notebook ---
+.ipynb_checkpoints/
+
+# --- IDE & editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- Operating systems ---
+.DS_Store
+Thumbs.db
+
+# --- Temporary files ---
+tmp/
+temp/
+*.tmp
+*.bak
+
+# --- Frontend (if needed) ---
+node_modules/
+.next/
