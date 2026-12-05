@@ -24,7 +24,9 @@ Optional `.env` settings:
 | Path | Owner | Role |
 |---|---|---|
 | `src/common/contracts.py` | C | Shared Pydantic models. `Forecast` is Part A's issue #1 wire JSON, so A's `adapt_forecast(payload, contract=Forecast)` round-trips unchanged |
-| `src/dashboard/app.py` | C | Streamlit dashboard |
+| `src/dashboard/app.py` | C | Streamlit entry point with two pages: Dashboard and Assistant |
+| `src/dashboard/views/` | C | `dashboard.py` (the 4 data blocks) and `assistant.py` (the chat page, restyled from the Agora89 assistant) |
+| `src/dashboard/assistant.py` | C | Chat logic: Mistral Large 4 with read-only tools over the 4 blocks, streaming, Langfuse tracing |
 | `src/dashboard/backend.py` | C | The only place the UI gets data from: ClickHouse queries plus adapters over A, B and D |
 | `src/dashboard/sample_data.py` | C | **Sample data only**, used until the real parts are connected. The UI shows a `SAMPLE DATA` badge with the reason |
 | `src/forecasting/` | A | Langfuse to ClickHouse sync, Timestral forecast, backtest (`ingest.py`, `forecast.py`, `agentwatch_connections.py`) |
@@ -41,3 +43,10 @@ Without ClickHouse the page runs on SAMPLE data. The sidebar switches between tw
 - `demo`: the full story, which runs Part B's real `recommend()` and `Controls` on a temporary state DB with a sample decider in place of Mistral
 
 If any real function raises, that panel shows the error. The page never swaps in fake numbers.
+
+## Assistant page
+The chat answers questions about the dashboard data: spend, history, forecast, backtest, the supervisor's state and the before/after results.
+- It uses read-only tools, so it can't approve or change anything. Approvals stay on the Dashboard.
+- It needs `MISTRAL_API_KEY` in `.env`. The model is set by `MISTRAL_MODEL` (default `mistral-large-4`).
+- Turns are traced in Langfuse, tagged `agent_role=supervisor` and `component=assistant-chat`. That keeps them out of worker spend. Any other role would be ingested as `unknown`, which makes worker minutes unavailable.
+- Slash commands: `/help`, `/new`, `/data`.
