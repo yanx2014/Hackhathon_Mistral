@@ -319,7 +319,7 @@ def sidebar(compact: bool = False) -> Settings:
             budget = st.number_input(
                 "Budget for the next 10 minutes (USD)", min_value=0.0, step=0.05, format="%.2f",
                 key="aw_budget_input",
-                value=float(st.session_state.get("aw_budget", 0.0 if live else 0.10)),
+                value=float(st.session_state.get("aw_budget", os.getenv("AGENTWATCH_BUDGET_USD", "0") if live else 0.10)),
                 help="Alert, and Part B's budget risk, when the forecast P50 total for the next "
                      "10 minutes is above this.")
             st.session_state["aw_budget"] = budget
@@ -376,6 +376,6 @@ def settings() -> Settings:
     if s is not None:
         return s
     live = backend.is_live()
-    return Settings(live=live, budget=float(st.session_state.get("aw_budget", 0.0 if live else 0.10)),
+    return Settings(live=live, budget=float(st.session_state.get("aw_budget", os.getenv("AGENTWATCH_BUDGET_USD", "0") if live else 0.10)),
                     actor="operator", auto_refresh=False,
                     scenario_key="live" if live else sample_data.scenario())

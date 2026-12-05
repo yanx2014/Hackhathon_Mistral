@@ -150,7 +150,8 @@ def test_mistral_generation_records_supervisor_role_and_usage(monkeypatch):
     langfuse.start_as_current_observation.return_value = nullcontext(generation)
     monkeypatch.setitem(sys.modules, "dotenv", SimpleNamespace(load_dotenv=Mock()))
     monkeypatch.setitem(sys.modules, "langfuse", SimpleNamespace(get_client=lambda: langfuse))
-    monkeypatch.setitem(sys.modules, "mistralai", SimpleNamespace(Mistral=lambda **_: client))
+    monkeypatch.setitem(sys.modules, "mistralai", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "mistralai.client", SimpleNamespace(Mistral=lambda **_: client))
     monkeypatch.setenv("MISTRAL_API_KEY", "fake-test-key")
 
     f, c, _ = fixture()

@@ -25,15 +25,15 @@ class HTTPFailure(Exception):
 def test_sdk_retry_contract(monkeypatch, failures, attempts, fallback):
     calls = []
     step = AgentStep(action="lookup_policy", policy_id="sales_enterprise", reason="Find exact evidence")
-    def parse(**kw):
+    def complete(**kw):
         calls.append(kw)
         if len(calls) <= len(failures):
             raise failures[len(calls)-1]
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=step))],
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=step.model_dump_json()))],
                                usage=SimpleNamespace(prompt_tokens=5, completion_tokens=7))
     monkeypatch.setenv("MISTRAL_API_KEY", "fake")
     monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
-    monkeypatch.setattr("mistralai.client.Mistral", lambda **kw: SimpleNamespace(chat=SimpleNamespace(parse=parse)))
+    monkeypatch.setattr("mistralai.client.Mistral", lambda **kw: SimpleNamespace(chat=SimpleNamespace(complete=complete)))
     agent = SupportModel(CustomerSupportSkill.load())
     result, metrics = agent.decide(dict(ticket_id="demo", ticket_text="enterprise plans?", mode="live", delay_seconds=0))
     assert len(calls) == metrics.structured_output_attempts == attempts

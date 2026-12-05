@@ -88,6 +88,10 @@ def _snapshot(observation: Any, trace_roles: Mapping[str, str], now: datetime) -
     role = _role(observation, metadata, trace_roles)
     obs_type = str(_field(observation, "type", "observation_type") or "").upper()
     usage = _metadata(_field(observation, "usage_details", "usageDetails", "usage"))
+    input_tokens = _token(_field(usage, "input", "input_tokens", "inputTokens"))
+    if input_tokens is not None and "input_cached" in usage:
+        cached = _token(usage["input_cached"])
+        input_tokens = input_tokens + cached if cached is not None and input_tokens + cached < 2**64 else None
     cost = _number(_field(observation, "total_cost", "totalCost"))
     cost_source = _field(metadata, "cost_source") or _field(
         _metadata(metadata.get("attributes")), "cost_source"
@@ -112,7 +116,7 @@ def _snapshot(observation: Any, trace_roles: Mapping[str, str], now: datetime) -
         str(_field(metadata, "prompt_version", "promptVersion")
             or _field(_metadata(metadata.get("attributes")), "prompt_version", "promptVersion")
             or _field(observation, "prompt_version", "promptVersion") or ""),
-        _token(_field(usage, "input", "input_tokens", "inputTokens")),
+        input_tokens,
         _token(_field(usage, "output", "output_tokens", "outputTokens")),
         cost, duration, success, obs_type, int(billable), now,
     )

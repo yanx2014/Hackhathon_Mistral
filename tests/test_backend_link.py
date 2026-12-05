@@ -22,7 +22,7 @@ def test_v2_metadata_does_not_convert_missing_pricing_to_zero():
         ("provider_usd", 0, 0),
     ):
         obs = {"id": "obs", "traceId": "trace", "type": "GENERATION", "startTime": now,
-               "totalCost": cost, "usageDetails": {"input": 33, "output": 12}, "promptVersion": 99,
+               "totalCost": cost, "usageDetails": {"input": 23, "input_cached": 10, "output": 12}, "promptVersion": 99,
                "metadata": {"agent_role": "worker", "prompt_version": "V2", "cost_source": source}}
         row = _snapshot(obs, {}, now)
         assert row[3] == "worker"
@@ -54,6 +54,7 @@ def test_trace_readback_requires_matching_prompt_and_complete_cost():
         assert verify_ticket(ch, lf, receipt)["status"] == "worker_cost_unavailable"
         ch.query.return_value.result_rows = [("obs", "worker", "V2", "model", 30, 12, 0.001)]
         assert verify_ticket(ch, lf, receipt)["status"] == "worker_cost_verified"
+        assert verify_ticket(ch, lf, {**receipt, "model_calls": 2})["status"] == "worker_cost_unavailable"
         assert sync.call_args.kwargs["trace_id"] == trace
 
 
@@ -105,3 +106,32 @@ def test_live_fixture_is_rejected_before_provider(tmp_path):
     with pytest.raises(ValueError, match="persisted Langfuse"):
         register_live(ch, c, p["forecast_id"], 0.05, 0.9, decider=decider)
     decider.assert_not_called()
+
+
+def test_dashboard_reads_only_measured_evidence(tmp_path, monkeypatch):
+    from src.dashboard import backend
+
+    monkeypatch.setattr(backend, "is_live", lambda: True)
+    source = tmp_path / "eval.json"
+    monkeypatch.setenv("AGENTWATCH_MEASURED_EVIDENCE", str(source))
+    values = {"versions": {
+        "V1": {"sample_size": 10, "accuracy": 0.9, "avg_cost_usd": 0.001},
+        "V2": {"sample_size": 10, "accuracy": 0.8, "avg_cost_usd": 0.002},
+    }}
+    source.write_text(json.dumps({**values, "source": "fixture"}))
+    with pytest.raises(ValueError):
+        backend.get_prompt_evals()
+    source.write_text(json.dumps({**values, "source": "measured_worker_evaluation"}))
+    rows = backend.get_prompt_evals().value
+    assert [(r.prompt_version, r.correct, r.tickets, r.avg_cost_usd) for r in rows] == [
+        ("V1", 9, 10, 0.001), ("V2", 8, 10, 0.002),
+    ]
+
+
+def test_undersized_reference_cohort_cannot_unlock_rollback():
+    from src.common.contracts import PromptEval, to_b_evaluations
+
+    evaluations = [PromptEval(prompt_version=v, correct=n, tickets=n, avg_cost_usd=0.01)
+                   for v, n in (("V1", 1), ("V2", 10))]
+    comparable = to_b_evaluations(evaluations, min_samples=10)
+    assert set(comparable) == {"accuracy_v2", "avg_cost_v2"}

@@ -76,3 +76,24 @@ def test_missing_shared_database_fails_closed_but_standalone_keeps_prompt(tmp_pa
         assert not state.exists()
         monkeypatch.delenv("AGENTWATCH_STATE_DB")
         assert s.send_message(sid, "Where can I find my invoice?", version="support-v1")["prompt_version"] == "support-v1"
+
+
+def test_dashboard_approval_changes_next_worker_ticket(tmp_path, monkeypatch):
+    from src.dashboard import backend, sample_data
+
+    shared = tmp_path / "demo.sqlite"
+    monkeypatch.setenv("AGENTWATCH_STATE_DB", str(shared))
+    monkeypatch.setattr(backend, "clickhouse", lambda: None)
+    monkeypatch.setattr(backend, "_state_db", lambda: str(shared))
+    monkeypatch.setattr(sample_data, "_scenario", "demo")
+    rec = backend.request_recommendation(
+        backend.get_worker_metrics().value.cost_usd, backend.get_latest_forecast().value,
+        0.10, backend.get_prompt_evals().value,
+    )
+    assert rec.action.value == "ROLLBACK_PROMPT"
+    with SessionService(tmp_path / "session.db", tmp_path / "runs") as worker:
+        sid = worker.create_session()
+        question = "Where can I find my invoice?"
+        assert worker.send_message(sid, question)["prompt_version"] == "support-v2"
+        assert backend.decide(rec.recommendation_id, True, "test-operator") == "EXECUTED"
+        assert worker.send_message(sid, question)["prompt_version"] == "support-v1"

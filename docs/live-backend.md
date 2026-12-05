@@ -124,3 +124,30 @@ ticket, repeat the bounded ticket and verify its next trace reports V1. An
 If data or timing is insufficient, report the exact blocker. The offline test
 suite separately verifies the approval → new worker turn using synthetic
 recommendations, real SQLite, and no LLM or database service calls.
+
+## Local live dashboard and rollback
+
+Run Streamlit and the support worker with the same absolute `AGENTWATCH_STATE_DB`.
+The dashboard loads its initial ten-minute USD budget from `AGENTWATCH_BUDGET_USD`.
+Set `AGENTWATCH_QUALITY_MINIMUM` and `AGENTWATCH_MIN_QUALITY_SAMPLES` for the
+agreed accuracy floor and minimum number of cases per prompt version.
+
+For a measured comparison, set `AGENTWATCH_MEASURED_EVIDENCE` to the absolute
+path of the private JSON described above. The dashboard and backend CLI read
+the same measurements. Both prompt versions must meet the minimum sample size
+before a rollback can be proposed. Unknown costs and incomplete cohorts cannot
+establish savings.
+
+For an explicitly authorized demo workload, `python collect_live_demo.py`
+runs the same ten reference tickets through each prompt on the real provider,
+at most one ticket per minute. V1 uses its own benchmark control database. V2
+reads the operational control database. Both cohorts contribute real worker
+spending to the demonstration. Each completed ticket is checked against its
+known policy answer and its generation costs in ClickHouse. The run writes
+private receipts, results and the completed comparative evidence under
+`data/private/live-cohorts-*/`. An interrupted run may contain paid tickets;
+check its receipts before starting another run.
+Resume that same run with `python collect_live_demo.py --resume <run-directory>`.
+Recovery reads the original turn from SQLite and retries its telemetry check.
+The dashboard's **Worker metrics window (minutes)** selector controls the
+displayed spend. The chart and Timestral input still use the full hour.
