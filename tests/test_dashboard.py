@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from src.common.contracts import Backtest, Forecast  # noqa: E402
 from src.dashboard import backend, sample_data  # noqa: E402
 
-FIXTURE = json.loads((ROOT / "tests/fixtures/partA_forecast.fixture.json").read_text())
+FIXTURE = json.loads((ROOT / "examples/agentwatch-forecast.fixture.json").read_text())
 
 
 class FakeResult:
