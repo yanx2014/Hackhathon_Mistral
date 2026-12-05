@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from forecast import HORIZON, LEVELS, METRIC
+from forecast import HORIZON, LEVELS, METRIC, MODEL_NAME, MODEL_REVISION, _table
 
 FIELDS = (
     "forecast_id", "cutoff_utc", "metric", "unit", "future_timestamps_utc",
@@ -102,12 +103,76 @@ def adapt_forecast(payload: Mapping[str, Any], *, contract: Any = None) -> dict[
     return wire
 
 
+def to_part_b_forecast(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Project validated Part A data onto B's exact wire format; no DB access."""
+    wire = _wire(payload)
+    values = wire["quantiles"]["p50"]
+    total = sum(values)
+    if not math.isfinite(total):
+        raise ValueError("P50 total must be finite")
+    return {
+        "forecast_id": wire["forecast_id"],
+        "agent_id": "support-agent",
+        "metric": "cost",
+        "unit": "USD/min",
+        "cutoff_timestamp": wire["cutoff_utc"],
+        "interval_seconds": 60,
+        "horizon": HORIZON,
+        "predicted_values": values,
+        "predicted_total": total,
+    }
+
+
+def load_part_b_forecast(clickhouse, forecast_id: str, *, database: str | None = None) -> dict[str, Any]:
+    """Read one persisted live Timestral result; never infer or write on export."""
+    if not isinstance(forecast_id, str) or not forecast_id.strip():
+        raise ValueError("forecast_id must be a non-empty string")
+    rows = clickhouse.query(
+        f"SELECT DISTINCT source, model_name, model_revision, payload_json "
+        f"FROM {_table(database)} WHERE forecast_id = {{id:String}} LIMIT 2",
+        parameters={"id": forecast_id},
+    ).result_rows
+    if len(rows) != 1:
+        raise ValueError("expected one unambiguous persisted forecast for that ID")
+    source, name, revision, raw = rows[0]
+    if source != "langfuse" or (name, revision) != (MODEL_NAME, MODEL_REVISION):
+        raise ValueError("live export requires a persisted Langfuse forecast from pinned Timestral")
+    try:
+        wire = _wire(json.loads(raw))
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError("persisted forecast payload is not valid Part A JSON") from None
+    if (wire["forecast_id"], wire["source"], wire["model_name"], wire["model_revision"]) != (
+        forecast_id, source, name, revision
+    ):
+        raise ValueError("persisted forecast metadata does not match the payload")
+    return to_part_b_forecast(wire)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("forecast_json", type=Path)
+    parser.add_argument("forecast_json", type=Path, nargs="?")
+    parser.add_argument("--for-b", metavar="FORECAST_ID",
+                        help="read a persisted live Timestral forecast and emit B JSON")
     parser.add_argument("--validate-contract", action="store_true",
                         help="also validate through Part C's contracts.Forecast")
     args = parser.parse_args()
+    if args.for_b is not None:
+        if args.forecast_json is not None or args.validate_contract:
+            parser.error("--for-b takes a persisted ID, not a local file or C validation flag")
+        from agentwatch_connections import open_clickhouse
+
+        logging.disable(logging.CRITICAL)
+        try:
+            result = load_part_b_forecast(open_clickhouse(), args.for_b)
+            encoded = json.dumps(result, indent=2, allow_nan=False)
+        except Exception as exc:
+            # Driver exceptions can carry connection details; never print them.
+            parser.error("B export stopped (" + type(exc).__name__ + ")")
+        print(encoded)
+        return
+    if args.forecast_json is None:
+        parser.error("provide a Part A JSON file or --for-b FORECAST_ID")
+
     contract = None
     if args.validate_contract:
         try:

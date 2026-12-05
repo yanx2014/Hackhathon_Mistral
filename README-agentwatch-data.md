@@ -31,9 +31,20 @@ backtest(ch, forecast, *, as_of_utc, database=None, complete_through_utc=None)
 
 A kit adapter is a callable `predictor(values, horizon)` returning finite, ordered `p10/p50/p90` arrays. Pass its exact model provenance. A Pydantic contract can be attached with `make_forecast=Forecast.model_validate` once C's schema is published and reviewed. If calling backtest with a validated model, pass `model_dump(mode="json")`. Structured not-ready errors are `ForecastNotReady.as_dict()`, including inadequate known history and no eligible holdout. Forecast targets use **minute starts** from cutoff inclusive, for ten consecutive minutes. Baseline is the average of known costs among the five preceding minute buckets; baseline sample count is carried with the output.
 
-### Explicit B/C JSON adapter
+### Part B JSON projection (pending B/C confirmation)
 
-`python -m forecast_adapter forecast.local.json` validates and emits the wire fields agreed in issue #1: metric, unit, source, UTC cutoff and ten minute starts, p10/p50/p90, model revision and input-window metadata. The adapter preserves the saved forecast ID and distinguishes `langfuse` from `fixture`. It never persists an additional row. Use this adapter output in B/C and keep the original file for the backtest. The real payload belongs in the team’s private workspace, not this public repository.
+```bash
+# After loading the ignored .env and persisting a real forecast:
+python -m forecast_adapter --for-b "$FORECAST_ID"
+```
+
+This read-only export retrieves the existing ClickHouse row by ID and refuses missing, ambiguous, fixture or non-pinned-model results. The exact B fields are `forecast_id`, `agent_id` (`support-agent`), `metric` (`cost`), `unit` (`USD/min`), `cutoff_timestamp` (UTC), `interval_seconds` (60), `horizon` (10), `predicted_values` (the ten P50 values in minute order), and `predicted_total` (their sum in USD). The total is a sum of minute-level medians, not a separately estimated median of the total. Full quantiles, model revision and provenance remain in ClickHouse. Share real JSON only with the team.
+
+Python: `load_part_b_forecast(ch, forecast_id)` for the live demo; `to_part_b_forecast(payload)` for pure conversion or offline tests only. No fallback values, inference, or extra writes during export.
+
+### Full Part A JSON / optional C validation
+
+`python -m forecast_adapter forecast.local.json` validates and emits the wire fields agreed in issue #1: metric, unit, source, UTC cutoff and ten minute starts, p10/p50/p90, model revision and input-window metadata. The adapter preserves the saved forecast ID and distinguishes `langfuse` from `fixture`. It never persists an additional row. Use the B projection above for Part B. Keep the original file for the backtest. The real payload belongs in the team’s private workspace, not this public repository.
 
 Python: `adapt_forecast(payload)`. When C’s actual Pydantic `contracts.Forecast` is published, test explicitly with `adapt_forecast(payload, contract=Forecast)` or `python -m forecast_adapter forecast.local.json --validate-contract`. No competing contract file; no claim that C’s unpublished type has been exercised.
 
