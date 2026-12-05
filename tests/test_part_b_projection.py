@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from io import StringIO
 
-from forecast_adapter import load_part_b_forecast, main, to_part_b_forecast
+from src.forecasting.forecast_adapter import load_part_b_forecast, main, to_part_b_forecast
 
 
 class PartBProjectionTests(unittest.TestCase):
@@ -65,10 +65,10 @@ class PartBProjectionTests(unittest.TestCase):
     def test_cli_exports_read_back_row(self):
         test_payload = {**self.payload, "source": "langfuse"}
         self.set_rows("langfuse", test_payload)
-        with patch("agentwatch_connections.open_clickhouse", return_value=self.db) as connect, \
+        with patch("src.forecasting.agentwatch_connections.open_clickhouse", return_value=self.db) as connect, \
              patch("sys.argv", ["forecast_adapter", "--for-b", test_payload["forecast_id"]]), \
              patch("sys.stdout", new_callable=StringIO) as stdout, \
-             patch("forecast_adapter.logging.disable"):
+             patch("src.forecasting.forecast_adapter.logging.disable"):
             main()
         connect.assert_called_once_with()
         self.assertEqual(json.loads(stdout.getvalue()), to_part_b_forecast(test_payload))

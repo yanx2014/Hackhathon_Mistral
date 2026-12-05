@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from ingest import sync_observations, get_minute_series
+from src.forecasting.ingest import sync_observations, get_minute_series
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 

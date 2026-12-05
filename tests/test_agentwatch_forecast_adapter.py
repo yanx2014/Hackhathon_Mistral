@@ -2,7 +2,7 @@ import copy
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from forecast_adapter import adapt_forecast
+from src.forecasting.forecast_adapter import adapt_forecast
 
 
 def sample():

@@ -1,11 +1,9 @@
 import json
-import sys
-import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-import forecast
+from src.forecasting import forecast
 
 CUTOFF = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 MIN = timedelta(minutes=1)
@@ -36,7 +34,7 @@ class Tests(unittest.TestCase):
         self.ch = FakeCH()
 
     def patch_ingest(self, fn):
-        return patch.dict(sys.modules, {"ingest": types.SimpleNamespace(get_minute_series=fn)})
+        return patch("src.forecasting.ingest.get_minute_series", new=fn)
 
     def test_grid_mask_persist_baseline_and_score(self):
         seen = []
