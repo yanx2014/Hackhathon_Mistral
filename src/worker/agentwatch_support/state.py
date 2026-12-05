@@ -44,3 +44,10 @@ class SupportState(TypedDict, total=False):
     approved: bool | None
     edited_answer: str | None
     status: str
+    # Request classification and topic conversations
+    user_role: str
+    topic: str | None
+    topic_policy_ids: list[str]
+    classification: dict[str, Any]
+    telemetry_results: dict[str, Any]
+    ops_answer_source: str | None

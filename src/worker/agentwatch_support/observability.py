@@ -20,7 +20,7 @@ def trace_agent_run(run_id: str, mode: str, version: str) -> Iterator[Any]:
         as_type="agent",
         trace_context={"trace_id": run_id.replace("-", "")},
         input={"run_id": run_id},
-        metadata={"graph_version": "2.0.0", "mode": mode, "run_id": run_id, "prompt_version": version},
+        metadata={"agent_role": "worker", "graph_version": "3.0.0", "mode": mode, "run_id": run_id, "prompt_version": version},
     ) as observation:
         yield observation
     client.flush()

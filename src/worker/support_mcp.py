@@ -34,17 +34,20 @@ def policy_server(skill):
     return server
 
 
-def chat_server(service, mode):
+def chat_server(service, mode, role="customer"):
+    """`role` is fixed when the server is launched; MCP clients cannot change it."""
     server = FastMCP("AgentWatch conversations")
 
     @server.tool()
     def create_session() -> dict[str, Any]:
         """Start a new conversation and return its first assistant message."""
-        return service.get_session(service.create_session())
+        return service.get_session(service.create_session(role))
 
     @server.tool()
     def send_message(session_id: UUID, message: str, run_id: UUID) -> dict[str, Any]:
         """Answer one user message. Reuse its run UUID when retrying the same submission."""
+        if service.get_session(str(session_id)).get("role", "customer") != role:
+            raise ValueError("This conversation belongs to a different role")
         return public_response(service.send_message(str(session_id), message, mode=mode, run_id=str(run_id)))
 
     @server.tool()
@@ -72,12 +75,14 @@ def main():
     sub.add_parser("policies")
     chat = sub.add_parser("chat")
     chat.add_argument("--mode", choices=("mock", "live"), default="mock")
+    chat.add_argument("--role", choices=("customer", "operator"), default="customer",
+                      help="operator sessions may ask about the worker's own run telemetry (read-only)")
     args = parser.parse_args()
     if args.server == "policies":
         policy_server(CustomerSupportSkill.load()).run(transport="stdio")
     else:
         with SessionService() as service:
-            chat_server(service, args.mode).run(transport="stdio")
+            chat_server(service, args.mode, args.role).run(transport="stdio")
 
 
 if __name__ == "__main__":

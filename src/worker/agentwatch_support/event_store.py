@@ -20,6 +20,7 @@ def make_event(state, policy_version):
         step = step.model_copy(update={"answer": state["edited_answer"]})
     valid = not validate_final_step(step, state["evidence"])
     usage = state["token_usage"]
+    classified = state.get("classification") or {}
     live = state["mode"] == "live"
     complete = live and not state["structured_output_failures"]
     price_in = os.getenv("AGENTWATCH_INPUT_USD_PER_MILLION")
@@ -42,6 +43,14 @@ def make_event(state, policy_version):
         "redaction_rule_version": redaction.RULE_VERSION,
         **{k: state.get(k) for k in ("tool_calls", "structured_output_attempts", "structured_output_failures",
                                       "last_model_error_type", "fallback_used")},
+        # Request classification (labels and scores only, never text).
+        "user_role": state.get("user_role") or "customer",
+        "topic": classified.get("topic") if classified.get("scope") in {"in_scope", "clarify"} else None,
+        "classification_scope": classified.get("scope"),
+        "classified_intent": classified.get("intent"),
+        "classification_confidence": classified.get("confidence"),
+        "classifier_layer": classified.get("layer"),
+        "classifier_fallback": bool(classified.get("fallback")),
     }
     try:
         fields = {"user_message_redacted": redaction.redact(state["ticket_text"]),

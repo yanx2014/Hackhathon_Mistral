@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from .config import SETTINGS
 from .schemas import AgentStep, PolicyEvidence
@@ -94,4 +95,65 @@ def validate_final_step(step: AgentStep, evidence_rows: list[dict]) -> list[str]
         errors.append("answer contains a forbidden promise, action claim or credential request")
     if step.requires_human != requires_human(evidence):
         errors.append("requires_human does not match deterministic risk rules")
+    return errors
+
+
+# --- Operator telemetry answers -------------------------------------------------
+
+_NUMBER = re.compile(r"(?<![\w.-])\d+(?:\.\d+)?(?![\w-])")
+
+
+def _grounded_numbers(value: Any, out: set[str]) -> set[str]:
+    """Every number a correct answer may quote: values (with common roundings) and digits inside strings."""
+    if isinstance(value, bool) or value is None:
+        return out
+    if isinstance(value, (int, float)):
+        out.add(str(value))
+        number = float(value)
+        if number.is_integer():
+            out.add(str(int(number)))
+        for digits in range(4):
+            rounded = round(number, digits)
+            out.add(f"{rounded:.{digits}f}")
+            out.add(str(rounded))
+        out.add(f"{number * 100:.0f}")  # a rate quoted as a percentage
+        out.add(f"{number * 100:.1f}")
+    elif isinstance(value, str):
+        out.update(re.findall(r"\d+(?:\.\d+)?", value))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _grounded_numbers(key, out)
+            _grounded_numbers(item, out)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _grounded_numbers(item, out)
+    return out
+
+
+def _has_null_cost(value: Any) -> bool:
+    if isinstance(value, dict):
+        return ("estimated_cost_usd" in value and value["estimated_cost_usd"] is None) or any(
+            _has_null_cost(v) for v in value.values())
+    return False
+
+
+def validate_ops_answer(answer: str, citations: list[str], result: dict[str, Any]) -> list[str]:
+    """A telemetry answer may only quote numbers from its tool result and must cite exactly that tool."""
+    from .redaction import RULES
+
+    # Identity/secret rules only: the generic digit rules would flag legitimate token counts.
+    pii = [pattern for pattern, label in RULES if label in {"[AUTH]", "[SECRET]", "[KEY]", "[EMAIL]", "[ACCOUNT]"}]
+    errors: list[str] = []
+    if citations != [result.get("tool")]:
+        errors.append("Cite exactly the telemetry tool that produced the numbers.")
+    allowed = _grounded_numbers(result, set())
+    ungrounded = [n for n in _NUMBER.findall(answer) if n not in allowed]
+    if ungrounded:
+        errors.append(f"Numbers not present in the telemetry result: {', '.join(ungrounded[:5])}.")
+    if re.search(r"\bcost\b|\$|\busd\b", answer, re.I) and _has_null_cost(result) and "unavailable" not in answer.lower():
+        errors.append("Say that cost is unavailable when the telemetry has no cost.")
+    if any(re.search(pattern, answer) for pattern in pii):
+        errors.append("Do not include personal data in telemetry answers.")
+    if unsafe_answer(answer):
+        errors.append("Do not claim actions or ask for credentials.")
     return errors

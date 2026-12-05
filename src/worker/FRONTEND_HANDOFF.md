@@ -12,6 +12,9 @@ The Python worker runs as a local support chat or as a service called by a trust
 | Maintain context | Message reducer, eight recent messages, capped extractive summary, verified citations and last routing facts | Follow-ups can refer to an earlier turn. Older messages remain in local history. The model input drops older context first when approaching the configured character budget. |
 | Resolve interrupted execution | `retry(id)` or interactive `/retry` | Resume a checkpointed run after process interruption. |
 | Classify and propose a route | Bounded LangGraph loop with search and exact policy lookup | Show policy citation, category, intent, priority, proposed route and customer answer. The worker proposes internal routes for ten fictional policies. |
+| Classify the request | `classifier.RequestClassifier` (rules → keyword scorer → Mistral only when unsure) over [topics.json](skills/customer_support/topics.json) | Each turn returns `classification` (`scope`, `topic`, `intent`, `confidence`, `layer`, `fallback`) and `topic`. Show the topic as a chip; `clarify` replies inside a topic list that topic's options. |
+| Topic conversations | `topic` persists in the session checkpoint; follow-ups ("who handles that?") stay on it, a clear new subject switches it (`classification.topic_switch`) | Render the current topic. Policy search is scoped to the topic's policies. |
+| Operator telemetry | `create_session(role="operator")`, `support_chat.py --operator`, `support_mcp.py chat --role operator` | Operators can ask about run volume, latency, tokens/cost, failures/fallbacks, escalations, prompt-version comparison and recent runs. Answers cite the tool (`get_run_stats`, `get_failures`, `get_escalations`, `compare_prompt_versions`, `get_recent_runs`) and only quote numbers from its result. Customers get the support-only reply. Role is set at launch, never from message text. |
 | Answer sensitive requests | Immediate `escalated` response | Display the verified guidance and suggested specialist team. No reviewer interaction or account mutation occurs. |
 | Recover from malformed output and rate limits | Native typed Mistral decisions, two bounded retries, failure metadata, safe terminal fallback | Show the returned official support next step on exhaustion. A complete answer after lookup has a non-null policy ID, grounded fields, citations and customer text. |
 | Choose worker mode and version | `mode="mock"` or `"live"`, `version="support-v1"` or `"support-v2"` | Mock is deterministic. Live uses the configured Mistral model. Each turn pins its prompt version. Expose prompt configuration only to the appropriate operator. |
@@ -58,6 +61,7 @@ For a scriptable process interface use `python -m agentwatch_support.runner sess
 
 ## Verification and release
 
+- Linux/macOS: `scripts/test-agentwatch.sh` runs the offline suite, `evaluate_agent.py --mode mock` and `evaluate_classifier.py --mode mock` (gates: macro-F1 ≥ 0.9, out-of-scope recall ≥ 0.95, role gate 100% on `datasets/classification_golden.jsonl`). `evaluate_classifier.py --mode live --force-llm` measures the Mistral layer alone.
 - `scripts/Test-AgentWatch.ps1` runs offline unit and integration tests and evaluates the ten deterministic fixtures.
 - `scripts/Test-AgentWatch.ps1 -ClickHouseIntegration -EvaluationMode live` includes the database round trip and evaluates the ten synthetic cases against Mistral. The database test uses a session-scoped Memory table with a random name. Evaluation leaves operational ClickHouse publishing disabled by default.
 - `python verify_live.py` checks a live follow-up after reopening SQLite, reads back its Langfuse observations and matches its JSONL event against a temporary table in the configured ClickHouse account. The script removes its temporary database resources.
@@ -66,6 +70,8 @@ For a scriptable process interface use `python -m agentwatch_support.runner sess
 Keep credentials, checkpoint databases, raw histories, local events and candidate data out of Git. The project includes ignore rules for those files. Supply the consuming developer with source, pinned requirements, the policy fixtures, tests, this contract and the dataset card. The team forecast, supervisor intervention, operator authentication and hosted frontend are separate integration components described in PROJECT_CONTEXT.md.
 
 ## MCP clients
+
+Add `"--role", "operator"` to the `agentwatch-chat` args for an operator server (support topics plus read-only run telemetry). A server only sends to conversations of its own role.
 
 Start the servers as local child processes. In clients that accept `mcpServers`, the following entries use the installed project interpreter. On another machine replace both absolute paths with that checkout's paths. Credentials stay in the local project environment.
 

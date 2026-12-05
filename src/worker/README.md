@@ -81,6 +81,19 @@ flowchart TD
 5. Check every classification field, cited policy, risk flag and proposed route against the evidence.
 6. Return the answer immediately. When a specialist is needed, explain the official next step. If validation or retries fail, return a safe general-support response.
 
+## Request classification and topic conversations
+
+Every message is classified before the agent loop (`agentwatch_support/classifier.py`):
+
+1. **Rules** (free): greetings → capabilities; prompt injection, role-play, prompt/secret exfiltration, other people's data and creative requests → out of scope; vague text → clarify; follow-ups → keep the current topic.
+2. **Keyword scorer** (free, deterministic): policy `match_phrases`, catalog phrases and topic keywords from [topics.json](skills/customer_support/topics.json). Mock mode stops here.
+3. **Mistral** (live, only when the scorer is below `confidence_threshold`): one structured `Classification` call with only the topics the session's role may use. Failure falls back to the unrestricted policy agent.
+4. **Post-checks** (always): known topic and intent, role gate, confidence threshold, topic switch.
+
+Routes: policy topics → the existing grounded policy loop (search scoped to the topic); `agent_operations` (operator sessions only) → read-only telemetry tools over the worker's own run events (`agentwatch_support/telemetry.py`, SQLite by default, ClickHouse with `AGENTWATCH_TELEMETRY_SOURCE=clickhouse`); everything else → a scoped reply.
+
+Add a topic or intent by editing `topics.json` (every policy must be covered exactly once; telemetry intents name an allowlisted tool), add golden rows to `datasets/classification_golden.jsonl`, then run `scripts/test-agentwatch.sh`. Settings: `AGENTWATCH_CLASSIFIER_MODEL` (default `MISTRAL_MODEL`), `AGENTWATCH_TELEMETRY_SOURCE` (`sqlite` | `clickhouse`).
+
 ## MCP integration
 
 Launch the local stdio servers with the same project interpreter. The chat server defaults to mock mode. Select live mode at server startup for Mistral-backed conversations.

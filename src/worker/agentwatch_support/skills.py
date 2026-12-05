@@ -47,7 +47,8 @@ class CustomerSupportSkill:
     def has_topic(self, query: str) -> bool:
         return any(self._phrase_score(policy, query) for policy in self.bundle.policies)
 
-    def search(self, query: str, limit: int = 3) -> list[PolicyRecord]:
+    def search(self, query: str, limit: int = 3, within: set[str] | None = None) -> list[PolicyRecord]:
+        """Rank policies for a query; `within` scopes the search to one topic's policy IDs."""
         terms = tokenize(query)
 
         def score(policy: PolicyRecord) -> tuple[int, int, str]:
@@ -56,7 +57,8 @@ class CustomerSupportSkill:
             )
             return (self._phrase_score(policy, query), len(terms & tokenize(searchable)), policy.id)
 
-        ranked = sorted(self.bundle.policies, key=score, reverse=True)
+        pool = [p for p in self.bundle.policies if within is None or p.id in within] or self.bundle.policies
+        ranked = sorted(pool, key=score, reverse=True)
         return ranked[:limit]
 
     def compact_catalog(self) -> list[dict[str, str]]:

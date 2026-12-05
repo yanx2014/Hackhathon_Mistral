@@ -110,3 +110,67 @@ class ModelMetrics(BaseModel):
     structured_output_failures: int = 0
     last_model_error_type: str | None = None
     fallback_used: bool = False
+
+
+# --- Request classification and topic catalog -------------------------------
+
+Role = Literal["customer", "operator"]
+Scope = Literal["in_scope", "out_of_scope", "clarify", "capabilities"]
+TELEMETRY_TOOLS = ("get_run_stats", "get_failures", "get_escalations", "compare_prompt_versions", "get_recent_runs")
+
+
+class TopicIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    label: str
+    policy_id: str | None = None
+    tool: Literal[TELEMETRY_TOOLS] | None = None  # type: ignore[valid-type]
+    phrases: list[str] = Field(default_factory=list)
+    examples: list[str] = Field(min_length=3)
+
+
+class Topic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    label: str
+    roles: list[Role] = Field(min_length=1)
+    handler: Literal["policy", "telemetry"]
+    description: str
+    keywords: list[str] = Field(default_factory=list)
+    intents: list[TopicIntent] = Field(min_length=1)
+
+
+class TopicCatalogModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: str
+    description: str
+    confidence_threshold: float = Field(ge=0, le=1)
+    topics: list[Topic] = Field(min_length=1)
+
+
+class ClassificationEntities(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    window_minutes: int | None = None
+    prompt_version: Literal["support-v1", "support-v2"] | None = None
+    limit: int | None = None
+
+
+class Classification(BaseModel):
+    """One structured classification of a user message against the topic catalog."""
+
+    model_config = ConfigDict(extra="forbid")
+    scope: Scope
+    topic: str | None = None
+    intent: str | None = None
+    confidence: float = Field(ge=0, le=1)
+    topic_switch: bool = False
+    entities: ClassificationEntities = Field(default_factory=ClassificationEntities)
+    reason: str = Field(default="", max_length=200)
+
+
+class OpsAnswer(BaseModel):
+    """A model-written summary of one telemetry tool result. Numbers must come from the result."""
+
+    model_config = ConfigDict(extra="forbid")
+    answer: str = Field(min_length=1, max_length=800)
+    citations: list[str] = Field(min_length=1)

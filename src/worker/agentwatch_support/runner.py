@@ -11,7 +11,8 @@ from .supervisor_state import WorkerControlUnavailable, WorkerPaused, control_en
 def public_response(state):
     """JSON-safe frontend contract, for a completed customer turn."""
     keys = ("session_id", "run_id", "turn_id", "status", "token_usage", "final_response",
-            "trace_id", "pending_action", "approval_status", "prompt_version", "fallback_used")
+            "trace_id", "pending_action", "approval_status", "prompt_version", "fallback_used",
+            "user_role", "topic", "classification")
     result = {key: state.get(key) for key in keys}
     return result
 
@@ -41,12 +42,15 @@ def chat_main(argv=None):
     parser = argparse.ArgumentParser(description="AgentWatch support chat")
     parser.add_argument("--session-id")
     parser.add_argument("--mode", choices=("mock", "live"), default="mock")
+    parser.add_argument("--operator", action="store_true",
+                        help="Start operator sessions: support topics plus read-only run telemetry.")
     args = parser.parse_args(argv)
     mode = args.mode
+    role = "operator" if args.operator else "customer"
     version = None if control_enabled() else prompt_version()
     with SessionService() as service:
-        sid = args.session_id or service.create_session()
-        print("AgentWatch | Session", sid, "|", mode)
+        sid = args.session_id or service.create_session(role)
+        print("AgentWatch | Session", sid, "|", mode, "|", service.get_session(sid).get("role", "customer"))
         print(CHAT_HELP)
         metadata = service.get_session(sid)
         show_opening(metadata)
@@ -61,7 +65,7 @@ def chat_main(argv=None):
                 if command == "/help":
                     print(CHAT_HELP)
                 elif command == "/new":
-                    sid = service.create_session()
+                    sid = service.create_session(role)
                     print("Session", sid)
                     show_opening(service.get_session(sid))
                 elif command == "/sessions":
@@ -119,7 +123,7 @@ def main():
     parser.add_argument("--auto-approve", action="store_true", help=argparse.SUPPRESS)  # Legacy no-op.
     sub = parser.add_subparsers(dest="command")
     session = sub.add_parser("session").add_subparsers(dest="op", required=True)
-    session.add_parser("create")
+    session.add_parser("create").add_argument("--role", choices=("customer", "operator"), default="customer")
     for op in ("send", "get", "history", "messages", "close"):
         child = session.add_parser(op)
         child.add_argument("--session-id", required=True)
@@ -133,7 +137,7 @@ def main():
     else:
         with SessionService() as service:
             if args.op == "create":
-                result = service.get_session(service.create_session())
+                result = service.get_session(service.create_session(args.role))
             elif args.op == "send":
                 result = service.send_message(args.session_id, args.message, mode=args.mode, run_id=args.run_id)
             elif args.op == "messages":

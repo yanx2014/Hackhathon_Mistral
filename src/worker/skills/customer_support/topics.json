@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "description": "Conversation topics the support worker may discuss. Policy topics are grounded in policies.json; the operator-only agent_operations topic is answered from the worker's own read-only run telemetry.",
+  "confidence_threshold": 0.6,
+  "topics": [
+    {
+      "id": "billing",
+      "label": "Billing",
+      "roles": ["customer", "operator"],
+      "handler": "policy",
+      "description": "Charges, refunds and invoices.",
+      "keywords": ["billing", "bill", "payment", "payments", "charge", "charges", "charged", "card", "paid"],
+      "intents": [
+        {"id": "double_charge", "label": "a duplicate charge", "policy_id": "billing_double_charge",
+         "phrases": ["billed me twice", "charged me two times", "charged double", "paid twice"],
+         "examples": ["I was charged twice for my subscription.", "There are two charges on my card this month.", "You billed me twice for the same plan."]},
+        {"id": "refund_request", "label": "a refund", "policy_id": "billing_refund",
+         "examples": ["I'd like a refund for my last payment.", "Can I get my money back?", "How do refunds work?"]},
+        {"id": "missing_invoice", "label": "an invoice or receipt", "policy_id": "billing_invoice",
+         "examples": ["Where can I find my invoice?", "I need a receipt for last month.", "How do I download invoices?"]}
+      ]
+    },
+    {
+      "id": "account",
+      "label": "Account and subscription",
+      "roles": ["customer", "operator"],
+      "handler": "policy",
+      "description": "Subscription changes such as cancelling.",
+      "keywords": ["subscription", "account", "membership", "profile"],
+      "intents": [
+        {"id": "cancel_subscription", "label": "cancelling a subscription", "policy_id": "account_cancellation",
+         "examples": ["How do I cancel my subscription?", "I want to unsubscribe.", "Please end my subscription at the end of the month."]}
+      ]
+    },
+    {
+      "id": "technical",
+      "label": "Technical issues",
+      "roles": ["customer", "operator"],
+      "handler": "policy",
+      "description": "Sign-in, password reset and dashboard problems.",
+      "keywords": ["error", "bug", "crash", "loading", "page", "app", "website", "password", "technical"],
+      "intents": [
+        {"id": "login_failure", "label": "signing in", "policy_id": "technical_login",
+         "examples": ["I can't log in to my account.", "Sign-in keeps failing.", "I'm locked out after logging in from a new laptop."]},
+        {"id": "password_reset_failure", "label": "a password reset", "policy_id": "technical_password_reset",
+         "examples": ["The password reset link doesn't work.", "I forgot my password and the reset link expired.", "How do I reset my password?"]},
+        {"id": "dashboard_unavailable", "label": "the dashboard not loading", "policy_id": "technical_dashboard",
+         "examples": ["The dashboard isn't loading.", "Is there an outage right now?", "The site is down for me."]}
+      ]
+    },
+    {
+      "id": "sales",
+      "label": "Plans and sales",
+      "roles": ["customer", "operator"],
+      "handler": "policy",
+      "description": "Upgrades, plan comparisons and enterprise offers.",
+      "keywords": ["plan", "plans", "pricing", "price", "prices", "quote", "trial"],
+      "intents": [
+        {"id": "plan_upgrade", "label": "upgrading or comparing plans", "policy_id": "sales_upgrade",
+         "examples": ["I want to upgrade to the Pro plan.", "Can you compare plans for me?", "How do I switch plans?"]},
+        {"id": "enterprise_plan_inquiry", "label": "enterprise plans", "policy_id": "sales_enterprise",
+         "examples": ["Do you offer enterprise plans?", "We need a sales quote for 200 seats.", "Is there a business plan?"]}
+      ]
+    },
+    {
+      "id": "security",
+      "label": "Account security",
+      "roles": ["customer", "operator"],
+      "handler": "policy",
+      "description": "Unauthorized access and suspicious activity.",
+      "keywords": ["security", "suspicious", "breach", "2fa", "two-factor", "phishing"],
+      "intents": [
+        {"id": "unauthorized_access", "label": "unauthorized access", "policy_id": "security_unauthorized_access",
+         "examples": ["Someone else accessed my account.", "I think my account was hacked.", "There is a suspicious login I don't recognise."]}
+      ]
+    },
+    {
+      "id": "agent_operations",
+      "label": "Agent operations",
+      "roles": ["operator"],
+      "handler": "telemetry",
+      "description": "How the support worker itself has been running: volume, latency, tokens, cost, failures, escalations and prompt versions.",
+      "keywords": ["telemetry", "agent", "worker", "runs", "metrics", "performance"],
+      "intents": [
+        {"id": "run_volume", "label": "run volume", "tool": "get_run_stats",
+         "phrases": ["how many runs", "number of runs", "run count", "runs today", "total runs", "how many turns", "how many conversations", "traffic"],
+         "examples": ["How many runs did the agent handle today?", "What's the run count for the last hour?", "How much traffic did the worker get in the last 30 minutes?"]},
+        {"id": "latency", "label": "latency", "tool": "get_run_stats",
+         "phrases": ["latency", "response time", "response times", "p95", "how fast", "how slow"],
+         "examples": ["What is the average latency in the last hour?", "Show me the p95 response time today.", "How fast has the agent been responding?"]},
+        {"id": "token_usage_cost", "label": "tokens and cost", "tool": "get_run_stats",
+         "phrases": ["tokens", "token usage", "token spend", "cost", "costs", "spend", "spent", "how much did"],
+         "examples": ["How many tokens did we use today?", "What did the agent cost in the last 2 hours?", "Show token usage and spend for support-v2."]},
+        {"id": "failures_fallbacks", "label": "failures and fallbacks", "tool": "get_failures",
+         "phrases": ["fallback", "fallbacks", "failed runs", "runs failed", "how many runs failed", "how many failed", "failures", "error rate", "model errors", "structured output", "errors"],
+         "examples": ["How many runs failed today?", "Were there any fallbacks in the last hour?", "What model errors happened recently?"]},
+        {"id": "escalations", "label": "escalations", "tool": "get_escalations",
+         "phrases": ["escalations", "escalation rate", "escalated runs", "runs escalated", "how many escalated", "handoffs"],
+         "examples": ["How many escalations were there today?", "What's the escalation rate this hour?", "Show escalated runs for the last 3 hours."]},
+        {"id": "prompt_version_comparison", "label": "comparing prompt versions", "tool": "compare_prompt_versions",
+         "phrases": ["compare prompt", "prompt versions", "prompt version", "v1 vs v2", "v1 versus v2", "v1 and v2", "compare versions"],
+         "examples": ["Compare prompt versions over the last day.", "How does v1 vs v2 look on tokens?", "Which prompt version is cheaper?"]},
+        {"id": "recent_runs", "label": "recent runs", "tool": "get_recent_runs",
+         "phrases": ["recent runs", "latest runs", "last runs", "list runs", "show runs", "recent turns", "run log"],
+         "examples": ["Show the 5 most recent runs.", "List the latest runs.", "What does the run log look like?"]}
+      ]
+    }
+  ]
+}

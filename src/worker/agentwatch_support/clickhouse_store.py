@@ -14,7 +14,10 @@ COLUMNS = {
     "estimated_cost_usd": "Nullable(Float64)", "usage_complete": "Bool", "latency_seconds": "Float64",
     "tool_calls": "UInt32", "structured_output_attempts": "UInt32", "structured_output_failures": "UInt32",
     "last_model_error_type": "Nullable(String)", "fallback_used": "Bool", "status": "String",
+    "user_role": "Nullable(String)", "topic": "Nullable(String)", "classified_intent": "Nullable(String)",
 }
+# Columns added after the first release; existing tables get them via ADD COLUMN IF NOT EXISTS.
+ADDED_COLUMNS = ("user_role", "topic", "classified_intent")
 
 
 def insert_turn(client, event, table="agent_events"):
@@ -36,6 +39,8 @@ def _write(event):
             definitions = ", ".join(f"{key} {kind}" for key, kind in COLUMNS.items())
             client.command(f"CREATE TABLE IF NOT EXISTS agent_events ({definitions}) "
                            "ENGINE = ReplacingMergeTree ORDER BY (toDate(timestamp), session_id, run_id)")
+            for key in ADDED_COLUMNS:
+                client.command(f"ALTER TABLE agent_events ADD COLUMN IF NOT EXISTS {key} {COLUMNS[key]}")
             insert_turn(client, event)
     except Exception as exc:
         LOG.warning("ClickHouse event unavailable for %s (%s)", event["run_id"], type(exc).__name__)

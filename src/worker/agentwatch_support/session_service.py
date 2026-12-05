@@ -17,11 +17,14 @@ from langgraph.types import Command
 from . import event_store
 from .graph import build_graph
 from .guardrails import validate_ticket
-from .conversation import WELCOME
+from .conversation import OPERATOR_WELCOME, WELCOME
 from .observability import trace_agent_run
 from .prompts import prompt_version
 from .supervisor_state import approved_prompt
 from .skills import CustomerSupportSkill, PROJECT_ROOT
+from .telemetry import default_store
+
+ROLES = ("customer", "operator")
 
 LOG = logging.getLogger(__name__)
 
@@ -31,7 +34,7 @@ def now():
 
 
 class SessionService:
-    def __init__(self, path=None, run_dir=None, skill=None):
+    def __init__(self, path=None, run_dir=None, skill=None, telemetry=None):
         self.path = PROJECT_ROOT / (path or os.getenv("AGENTWATCH_CHECKPOINT_DB", "data/checkpoints/agentwatch.sqlite"))
         self.run_dir = PROJECT_ROOT / (run_dir or os.getenv("AGENTWATCH_RUN_DIR", "data/runs"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,9 +51,14 @@ class SessionService:
                 session_id TEXT, turn_id INTEGER, run_id TEXT UNIQUE, body TEXT NOT NULL,
                 event TEXT, delivered INTEGER DEFAULT 0, PRIMARY KEY(session_id, turn_id));
         """)
+        # Migration: sessions created before roles existed are customer sessions.
+        if "role" not in {row[1] for row in self.connection.execute("PRAGMA table_info(sessions)")}:
+            self.connection.execute("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'customer'")
+            self.connection.commit()
         skill = skill or CustomerSupportSkill.load()
         self.policy_version = hashlib.sha256(skill.bundle.model_dump_json().encode()).hexdigest()
-        self.graph = build_graph(skill, checkpointer=SqliteSaver(self.connection))
+        self.telemetry = telemetry or default_store(self.path)
+        self.graph = build_graph(skill, checkpointer=SqliteSaver(self.connection), telemetry=self.telemetry)
 
     def __enter__(self):
         return self
@@ -68,11 +76,15 @@ class SessionService:
         with self._db() as db:
             return [dict(row) for row in db.execute("SELECT * FROM sessions ORDER BY created_at DESC")]
 
-    def create_session(self):
+    def create_session(self, role="customer"):
+        """`role` is a trusted, launch-time choice (CLI flag / MCP server flag), never read from messages."""
+        if role not in ROLES:
+            raise ValueError(f"Unknown role: {role}")
         sid = str(uuid4())
         with self._db() as db:
-            db.execute("INSERT INTO sessions(session_id,created_at) VALUES (?,?)", (sid, now()))
-            db.execute("INSERT INTO session_openings VALUES (?,?)", (sid, WELCOME))
+            db.execute("INSERT INTO sessions(session_id,created_at,role) VALUES (?,?,?)", (sid, now(), role))
+            db.execute("INSERT INTO session_openings VALUES (?,?)",
+                       (sid, OPERATOR_WELCOME if role == "operator" else WELCOME))
         return sid
 
     def _lock(self, sid):
@@ -120,7 +132,8 @@ class SessionService:
             body = {k: state.get(k) for k in ("session_id", "turn_id", "run_id", "ticket_id", "ticket_text",
                     "started_at", "completed_at", "final_response", "approval_status", "token_usage",
                     "trace_id", "prompt_version", "fallback_used", "last_model_error_type", "structured_output_attempts",
-                    "structured_output_failures", "status", "mode", "auto_approve")}
+                    "structured_output_failures", "status", "mode", "auto_approve", "user_role", "topic",
+                    "classification")}
             try:
                 event = json.dumps(event_store.make_event(state, self.policy_version))
             except Exception as exc:
@@ -214,6 +227,9 @@ class SessionService:
                 "token_usage": {"input": 0, "output": 0, "total": 0}, "fallback_used": False,
                 "structured_output_attempts": 0, "structured_output_failures": 0, "last_model_error_type": None,
                 "retries": retries, "delay_seconds": delay_seconds,
+                # Per-turn classification; `topic` is deliberately not reset so conversations stay on topic.
+                "user_role": metadata.get("role") or "customer", "classification": {}, "topic_policy_ids": [],
+                "telemetry_results": {}, "ops_answer_source": None,
             }
             return self._invoke(sid, run_id, mode, initial)
 

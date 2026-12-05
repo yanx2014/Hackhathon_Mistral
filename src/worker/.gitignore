@@ -18,3 +18,5 @@ datasets/.review.lock
 .env.*
 !.env.example
 evaluation_results*.json
+classification_results*.json
+classification_results*.json.lock
