@@ -18,7 +18,8 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from src.dashboard import assistant, backend, sample_data, ui  # noqa: E402
+from src.dashboard import assistant, backend, ui  # noqa: E402
+from src.dashboard.chat_store import ChatStore, group_label  # noqa: E402
 
 SUGGESTIONS = [
     (":material/savings:", "Why is the budget check unavailable?"),
@@ -27,7 +28,7 @@ SUGGESTIONS = [
     (":material/compare_arrows:", "How do V1 and V2 compare on the test tickets?"),
 ]
 HELP_HTML = """<div><strong>Slash commands</strong></div>
-<div>/new: start a fresh conversation</div>
+<div>/new: start a new conversation (the current one stays in the list)</div>
 <div>/data: which data blocks are LIVE or SAMPLE, and why</div>
 <div>/help: this list</div>"""
 
@@ -108,6 +109,7 @@ st.markdown("""
 WHO = f'<div class="aw-who">{ui.aw_mark(3)} AgentWatch</div>'
 
 chat: list[dict] = st.session_state.setdefault("aw_chat", [])
+store = ChatStore()
 budget = ui.settings().budget
 reason = assistant.unavailable_reason()
 live = backend.is_live()
@@ -158,7 +160,7 @@ def handle_slash(text: str) -> bool:
     if cmd in ("/help", "/?"):
         chat.append({"role": "note", "content": HELP_HTML})
     elif cmd == "/new":
-        chat.clear()
+        new_chat()
     elif cmd == "/data":
         chat.append({"role": "note", "content": data_status_html()})
     else:
@@ -199,13 +201,92 @@ def run_turn(question: str) -> None:
         chat.append({"role": "assistant", "content": state["error"], "error": True})
     else:
         chat.append({"role": "assistant", "content": reply or "", "sources": state["sources"]})
+    persist(chat[-2], chat[-1])
     st.rerun()
 
 
+# --------------------------------------------------------------------------- conversations
+def new_chat() -> None:
+    """Start an empty conversation. It is stored only once the first question is sent."""
+    chat.clear()
+    st.session_state["aw_conv_id"] = None
+
+
+def open_chat(cid: str) -> None:
+    chat[:] = store.messages(cid)
+    st.session_state["aw_conv_id"] = cid
+
+
+def persist(*messages: dict) -> None:
+    """Save messages to the open conversation, creating it from the first question."""
+    cid = st.session_state.get("aw_conv_id")
+    if cid is None or store.get(cid) is None:
+        first = next((m["content"] for m in messages if m["role"] == "user"), "New conversation")
+        cid = store.create(first)
+        st.session_state["aw_conv_id"] = cid
+    for m in messages:
+        store.append(cid, m)
+
+
+@st.dialog("Rename conversation")
+def rename_dialog(cid: str, title: str) -> None:
+    new = st.text_input("Title", value=title, key=f"rename-input-{cid}", max_chars=80)
+    c1, c2 = st.columns(2)
+    if c1.button("Save", type="primary", width="stretch", key=f"rename-save-{cid}"):
+        store.rename(cid, new)
+        st.rerun()
+    if c2.button("Cancel", width="stretch", key=f"rename-cancel-{cid}"):
+        st.rerun()
+
+
+@st.dialog("Delete conversation?")
+def delete_dialog(cid: str, title: str) -> None:
+    st.markdown(f"**{html.escape(title)}** and all its messages will be deleted. This can't be undone.")
+    c1, c2 = st.columns(2)
+    if c1.button("Delete", type="primary", icon=":material/delete:", width="stretch",
+                 key=f"delete-confirm-{cid}"):
+        store.delete(cid)
+        if st.session_state.get("aw_conv_id") == cid:
+            new_chat()
+        st.rerun()
+    if c2.button("Cancel", width="stretch", key=f"delete-cancel-{cid}"):
+        st.rerun()
+
+
+def conversations_sidebar() -> None:
+    active = st.session_state.get("aw_conv_id")
+    with ui.sidebar_top():
+        st.button("New conversation", icon=":material/add:", type="primary", width="stretch",
+                  key="big-newchat", on_click=new_chat)
+        convs = store.list()
+        if not convs:
+            st.markdown('<div class="aw-conv-empty">No conversations yet. Ask something to start one.</div>',
+                        unsafe_allow_html=True)
+        group = None
+        for c in convs:
+            label = group_label(c["updated_at"])
+            if label != group:
+                st.markdown(f'<div class="aw-section aw-conv-group">{label}</div>', unsafe_allow_html=True)
+                group = label
+            kind = "convactive" if c["id"] == active else "conv"
+            with st.container(key=f"{kind}-{c['id']}", horizontal=True, gap="small"):
+                st.button(c["title"], key=f"open-{c['id']}", width="stretch", help=c["title"],
+                          on_click=open_chat, args=(c["id"],))
+                with st.popover("", icon=":material/more_horiz:", help="Rename or delete"):
+                    if st.button("Rename", icon=":material/edit:", key=f"rename-{c['id']}", width="stretch"):
+                        rename_dialog(c["id"], c["title"])
+                    if st.button("Delete", icon=":material/delete:", key=f"delete-{c['id']}", width="stretch"):
+                        delete_dialog(c["id"], c["title"])
+
+
 # --------------------------------------------------------------------------- page
+conversations_sidebar()
 trace = ("traced in Langfuse" if assistant.tracing_enabled() else
          '<span title="Set LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY">not traced</span>')
-ui.page_title("Assistant", f'<div class="aw-meta">{ui.data_badge(live)}<span>Mistral '
+_open = store.get(st.session_state.get("aw_conv_id") or "")
+_conv_line = (f'<div class="aw-conv-title">{html.escape(_open["title"])}</div>' if _open
+              else '<div class="aw-conv-title">New conversation</div>')
+ui.page_title("Assistant", _conv_line + f'<div class="aw-meta">{ui.data_badge(live)}<span>Mistral '
               f'<code>{html.escape(assistant.MODEL)}</code> · read-only · {trace}</span></div>')
 
 if reason:

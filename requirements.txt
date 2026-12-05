@@ -6,3 +6,4 @@ pydantic>=2
 pytest>=8
 mistralai>=1
 langfuse>=3
+clickhouse-connect==1.14.0   # live data (same pin as requirements-agentwatch.txt)

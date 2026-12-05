@@ -498,7 +498,7 @@ def decisions_tab(sup, sup_r, fc):
         s[2].metric("Decisions", len(sup.decisions))
         if sup.latest and not sup.pending:
             r = sup.latest
-            st.markdown(f"##### Latest recommendation "
+            st.markdown("##### Latest recommendation "
                         + badge(r.action.value, f"act-{r.action.value}") + badge(r.status, f"st-{r.status}"),
                         unsafe_allow_html=True)
             st.markdown(f'<div class="aw-reason">{esc(r.reason)}</div>', unsafe_allow_html=True)
