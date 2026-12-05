@@ -167,3 +167,14 @@ def test_unrecognized_finish_reason_is_redacted_and_rejected():
         with pytest.raises(ValueError, match="did not report a completed response"):
             remote(_context())
     assert remote.finish_reason == "unrecognized"
+
+
+def test_recorded_timestral_approves_and_rejects_via_current_dashboard_keys(tmp_path):
+    pytest.importorskip("streamlit")
+    from rehearsal_synthetic import check_dashboard
+
+    result = check_dashboard(forecast_evidence(use_recording=True), tmp_path)
+    assert result["approve"]["status"] == "EXECUTED"
+    assert result["approve"]["prompt_after"] == "V1"
+    assert result["reject"]["status"] == "REJECTED"
+    assert result["reject"]["prompt_after"] == "V2"

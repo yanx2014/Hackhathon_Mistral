@@ -95,10 +95,8 @@ def check_dashboard(proof, sandbox):
                 path = str(sandbox / f"synthetic-{key}.sqlite")
                 with patch.object(backend, "_state_db", return_value=path):
                     at = AppTest.from_file(str(ROOT / "src/dashboard/app.py"), default_timeout=45).run()
-                    def button(prefix):
-                        return next(b for b in at.button if b.label.startswith(prefix))
                     at.sidebar.number_input[0].set_value(max(0.001, forecast.total_p50 / 2)).run()
-                    button("🧠").click().run()
+                    at.button(key="big-ask").click().run()
                     controls = backend.controls()
                     state = backend.get_supervision().value
                     if at.exception or state.pending is None or state.pending.action.value != "ROLLBACK_PROMPT":
@@ -106,7 +104,8 @@ def check_dashboard(proof, sandbox):
                     before = controls.get_worker("support-agent")
                     if before["prompt"].upper() != "V2" or before["revision"] != 0:
                         raise RuntimeError("Worker state changed before human approval")
-                    button("✅" if approve else "✖ Reject").click().run()
+                    decision_key = "big-approve" if approve else "big-reject"
+                    at.button(key=f"{decision_key}-{state.pending.recommendation_id}").click().run()
                     state = backend.get_supervision().value
                     after = controls.get_worker("support-agent")
                     expected = ("V1", 1, "EXECUTED") if approve else ("V2", 0, "REJECTED")
