@@ -108,7 +108,8 @@ def test_live_fixture_is_rejected_before_provider(tmp_path):
     decider.assert_not_called()
 
 
-def test_dashboard_reads_only_measured_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("v2_cost", [0.002, 0.0, None])
+def test_dashboard_reads_only_measured_evidence(tmp_path, monkeypatch, v2_cost):
     from src.dashboard import backend
 
     monkeypatch.setattr(backend, "is_live", lambda: True)
@@ -116,7 +117,7 @@ def test_dashboard_reads_only_measured_evidence(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTWATCH_MEASURED_EVIDENCE", str(source))
     values = {"versions": {
         "V1": {"sample_size": 10, "accuracy": 0.9, "avg_cost_usd": 0.001},
-        "V2": {"sample_size": 10, "accuracy": 0.8, "avg_cost_usd": 0.002},
+        "V2": {"sample_size": 10, "accuracy": 0.8, "avg_cost_usd": v2_cost},
     }}
     source.write_text(json.dumps({**values, "source": "fixture"}))
     with pytest.raises(ValueError):
@@ -124,8 +125,18 @@ def test_dashboard_reads_only_measured_evidence(tmp_path, monkeypatch):
     source.write_text(json.dumps({**values, "source": "measured_worker_evaluation"}))
     rows = backend.get_prompt_evals().value
     assert [(r.prompt_version, r.correct, r.tickets, r.avg_cost_usd) for r in rows] == [
-        ("V1", 9, 10, 0.001), ("V2", 8, 10, 0.002),
+        ("V1", 9, 10, 0.001), ("V2", 8, 10, v2_cost),
     ]
+
+
+@pytest.mark.parametrize("cost", [-0.001, "0.001", float("inf"), float("nan")])
+def test_measured_cost_rejects_invalid_values(cost):
+    from pydantic import ValidationError
+
+    from src.common.measured_evidence import VersionMeasurement
+
+    with pytest.raises(ValidationError, match="avg_cost_usd"):
+        VersionMeasurement(sample_size=10, accuracy=0.8, avg_cost_usd=cost)
 
 
 def test_undersized_reference_cohort_cannot_unlock_rollback():
