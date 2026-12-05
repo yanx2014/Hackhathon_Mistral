@@ -89,6 +89,14 @@ def _snapshot(observation: Any, trace_roles: Mapping[str, str], now: datetime) -
     obs_type = str(_field(observation, "type", "observation_type") or "").upper()
     usage = _metadata(_field(observation, "usage_details", "usageDetails", "usage"))
     cost = _number(_field(observation, "total_cost", "totalCost"))
+    cost_source = _field(metadata, "cost_source") or _field(
+        _metadata(metadata.get("attributes")), "cost_source"
+    )
+    # A missing tariff/usage can surface as a derived zero. Never count that
+    # as a measured idle minute; a provider-declared zero is still valid.
+    if role == "worker" and (cost_source == "unavailable" or
+                             (cost_source == "langfuse_pricing_if_matched" and cost == 0)):
+        cost = None
     latency = _number(_field(observation, "latency"))
     duration = (
         _number((_utc(end) - timestamp).total_seconds() * 1000)
@@ -101,8 +109,9 @@ def _snapshot(observation: Any, trace_roles: Mapping[str, str], now: datetime) -
     return (
         str(obs_id), str(trace_id), timestamp, role,
         str(_field(observation, "model", "provided_model_name", "providedModelName") or ""),
-        str(_field(observation, "prompt_version", "promptVersion")
-            or _field(metadata, "prompt_version", "promptVersion") or ""),
+        str(_field(metadata, "prompt_version", "promptVersion")
+            or _field(_metadata(metadata.get("attributes")), "prompt_version", "promptVersion")
+            or _field(observation, "prompt_version", "promptVersion") or ""),
         _token(_field(usage, "input", "input_tokens", "inputTokens")),
         _token(_field(usage, "output", "output_tokens", "outputTokens")),
         cost, duration, success, obs_type, int(billable), now,
@@ -139,7 +148,7 @@ def ensure_observations_table(clickhouse, *, database: str | None = None) -> Non
 def sync_observations(
     langfuse, clickhouse, *, from_utc: datetime | str, to_utc: datetime | str,
     database: str | None = None, trace_roles: Mapping[str, str] | None = None,
-    page_size: int = 1000, max_pages: int = 1000,
+    trace_id: str | None = None, page_size: int = 1000, max_pages: int = 1000,
 ) -> dict[str, int]:
     """Ingest Langfuse API v2 observations in [from,to); no prompts/IO are stored.
 
@@ -156,6 +165,8 @@ def sync_observations(
     cursor = None
     for _ in range(max_pages):
         kw = dict(from_start_time=start, to_start_time=stop, fields=FIELDS, limit=page_size)
+        if trace_id is not None:
+            kw["trace_id"] = trace_id
         if cursor:
             kw["cursor"] = cursor
         page = langfuse.api.observations.get_many(**kw)
@@ -164,7 +175,7 @@ def sync_observations(
             raise ValueError("Langfuse response missing observations data")
         for observation in data:
             row = _snapshot(observation, trace_roles or {}, datetime.now(UTC))
-            if start <= row[2] < stop:
+            if start <= row[2] < stop and (trace_id is None or row[1] == trace_id):
                 rows[row[0]] = row
         cursor = _field(_field(page, "meta"), "cursor")
         if not cursor:
