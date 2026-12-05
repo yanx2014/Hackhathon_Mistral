@@ -11,10 +11,13 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env              # fill in locally, never commit
 streamlit run src/dashboard/app.py
-python -m unittest discover -s tests -v
+python -m pytest -q                # A, B and C tests
 ```
 
-Optional: set `LANGFUSE_PROJECT_ID` in `.env` so trace links open directly in the project.
+Optional `.env` settings:
+- `LANGFUSE_PROJECT_ID`: makes trace links open directly in the project.
+- `AGENTWATCH_STATE_DB`: Part B's state DB (default `agentwatch.db`).
+- `AGENTWATCH_SAMPLE_SCENARIO`: which sample scenario to start in when ClickHouse isn't configured, `current` or `demo`.
 
 ## Layout
 
@@ -28,15 +31,13 @@ Optional: set `LANGFUSE_PROJECT_ID` in `.env` so trace links open directly in th
 | `src/supervisor/` | B | Mistral recommendation, validation, approval/rollback |
 | `src/worker/` | D | Support agent, v1/v2 prompt evaluation |
 
-## How the dashboard connects to each part
-`backend.py` looks for each module under `src/` first (e.g. `src.forecasting.forecast`), then at the
-repo root (`forecast`), so Part A's code works before and after it moves into `src/`.
+## Dashboard data blocks
+The page is organised in 4 blocks: **1 Worker metrics · 2 History · 3 Forecast · 4 Supervision & impact**.
+The function signatures for each part, and the rules (missing values are `None` and shown as "unavailable"; `agent_role=unknown` is never worker spend), are in
+**[docs/dashboard-data-contract.md](docs/dashboard-data-contract.md)**.
 
-| Part | What the dashboard uses |
-|---|---|
-| A | `agentwatch_connections.open_clickhouse()`; tables `agentwatch_observations` and `agentwatch_forecasts`; `forecast.backtest(ch, forecast, as_of_utc=…)`; `ingest.get_minute_series(ch, …)` |
-| B | `supervisor.get_recommendation() -> Recommendation \| None`; `controls.decide(rec, approved) -> Approval` (idempotent); `controls.get_action_history()`; `controls.get_active_prompt_version()` |
-| D | `evaluate.get_prompt_evals() -> list[PromptEval]` |
+Without ClickHouse the page runs on SAMPLE data. The sidebar switches between two scenarios:
+- `current`: today's real state, with unattributed calls and no costs
+- `demo`: the full story, which runs Part B's real `recommend()` and `Controls` on a temporary state DB with a sample decider in place of Mistral
 
-When a function exists, its panel switches from `SAMPLE DATA` to `LIVE`. If it raises, the panel shows the error.
-It never falls back to fake numbers. An unknown cost (`None`) shows as a gap and is never counted as $0.
+If any real function raises, that panel shows the error. The page never swaps in fake numbers.

@@ -1,14 +1,20 @@
 """Shared objects ("plugs") between AgentWatch components.
 
 Owned by Part C (interface/integration). Tell C before changing anything here.
+The dashboard is organised in 4 data blocks; see docs/dashboard-data-contract.md.
+
+  1 Worker metrics        -> WorkerMetrics
+  2 History               -> list[HistoryPoint]
+  3 Forecast              -> Forecast (+ Backtest)
+  4 Supervision & impact  -> SupervisionState, Recommendation, Approval, PromptEval
 
 Conventions
 - Timestamps are timezone-aware UTC datetimes.
-- Money is USD (float). Missing cost is None (= unknown), never 0.
-- Durations are in milliseconds.
-- `Forecast` mirrors Part A's issue #1 wire JSON exactly, so A can call
-  `forecast_next_minutes(..., make_forecast=Forecast.model_validate)` and
-  `forecast_adapter.adapt_forecast(payload, contract=Forecast)` round-trips unchanged.
+- Money is USD. A missing value is None (= unavailable), never 0.
+- Only agent_role='worker' billable generations count as worker spending.
+  agent_role='unknown' is counted separately as "unattributed" and excluded.
+- `Forecast` mirrors Part A's issue #1 wire JSON exactly, so
+  forecast_adapter.adapt_forecast(payload, contract=Forecast) round-trips unchanged.
 """
 from __future__ import annotations
 
@@ -19,6 +25,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 HORIZON = 10
+AGENT_ID = "support-agent"
 
 
 class _Model(BaseModel):
@@ -31,40 +38,35 @@ class Action(str, Enum):
     PAUSE = "PAUSE"                      # stop the monitored workload after approval
 
 
-Role = Literal["worker", "supervisor", "unknown"]
-
-
-# --------------------------------------------------------------------------- data (A, D)
-class Observation(_Model):
-    """One Langfuse observation as stored in ClickHouse `agentwatch_observations` (A)."""
-    id: str
-    trace_id: str
-    timestamp: datetime
-    role: Role
-    model: str
-    prompt_version: str
+# --------------------------------------------------------------------------- 1. worker metrics
+class WorkerMetrics(_Model):
+    """Totals over a window for billable worker generations (Part A / ClickHouse)."""
+    window_start_utc: datetime
+    window_end_utc: datetime
+    request_count: int                    # worker generations
+    unattributed_count: int = 0           # agent_role='unknown': excluded from worker spend
+    cost_usd: Optional[float] = None      # None if no worker call, or any worker call is unpriced
+    cost_known_requests: int = 0          # worker calls with a provider cost
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
-    cost_usd: Optional[float] = None     # None = unknown
-    duration_ms: Optional[float] = None
-    success: Optional[bool] = None
+    latency_p50_ms: Optional[float] = None
+    latency_p95_ms: Optional[float] = None
 
 
-class MinuteSummary(_Model):
-    """One-minute rollup of billable *worker* generations."""
-    minute: datetime
-    runs: int
-    tokens: Optional[int] = None
-    cost_usd: Optional[float] = None     # None = at least one billable call had unknown cost
-    avg_duration_ms: Optional[float] = None
-    prompt_version: Optional[str] = None  # dominant version in that minute
+# --------------------------------------------------------------------------- 2. history
+class HistoryPoint(_Model):
+    """One UTC minute of worker activity. Gap-filled: a minute with no data has cost None."""
+    minute_utc: datetime
+    cost_usd: Optional[float] = None      # None = unavailable (unpriced call, unattributed call, or no data)
+    requests: int = 0
+    unattributed: int = 0
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    avg_latency_ms: Optional[float] = None
+    prompt_version: Optional[str] = None  # dominant worker prompt version in that minute
 
-    @property
-    def unknown_cost(self) -> bool:
-        return self.cost_usd is None
 
-
-# --------------------------------------------------------------------------- forecast (A)
+# --------------------------------------------------------------------------- 3. forecast
 class Baseline(_Model):
     model_config = ConfigDict(frozen=True, extra="allow")
     name: str
@@ -103,14 +105,13 @@ class Forecast(_Model):
     input_window: InputWindow
     source: Literal["langfuse", "fixture"]
 
-    # convenience for the UI (not part of the wire)
-    @property
-    def p50(self) -> list[float]:
-        return self.quantiles.p50
-
     @property
     def p10(self) -> list[float]:
         return self.quantiles.p10
+
+    @property
+    def p50(self) -> list[float]:
+        return self.quantiles.p50
 
     @property
     def p90(self) -> list[float]:
@@ -139,10 +140,9 @@ class Backtest(_Model):
     predicted_total_usd_observed_minutes: float
     baseline_total_usd_observed_minutes: float
     p10_p90_coverage: float
-    # chart data (filled by the dashboard backend)
     cutoff_utc: Optional[datetime] = None
     timestamps: list[datetime] = Field(default_factory=list)
-    actual: list[Optional[float]] = Field(default_factory=list)   # None = unknown minute
+    actual: list[Optional[float]] = Field(default_factory=list)
     predicted: list[float] = Field(default_factory=list)
     predicted_p10: list[float] = Field(default_factory=list)
     predicted_p90: list[float] = Field(default_factory=list)
@@ -156,39 +156,93 @@ class Backtest(_Model):
         return self.mae_usd_per_min <= self.baseline_mae_usd_per_min
 
 
-# --------------------------------------------------------------------------- evaluation (D)
+# --------------------------------------------------------------------------- 4. supervision & impact
 class PromptEval(_Model):
-    """Result of running one prompt version on the fixed ticket set."""
+    """One prompt version on the fixed ticket set (Part D)."""
     prompt_version: str
     tickets: int
     correct: int
-    avg_tokens: float
-    avg_cost_usd: Optional[float]
-    median_latency_ms: float
+    avg_tokens: Optional[float] = None
+    avg_cost_usd: Optional[float] = None
+    median_latency_ms: Optional[float] = None
 
     @property
     def accuracy(self) -> float:
         return self.correct / self.tickets if self.tickets else 0.0
 
 
-# --------------------------------------------------------------------------- supervisor (B)
+def to_b_evaluations(evals: list[PromptEval]) -> dict:
+    """Part B's `evaluations` dict. Missing numbers are left out, never sent as 0."""
+    out: dict = {}
+    for e in evals:
+        if e.prompt_version in ("v1", "v2"):
+            if e.tickets:
+                out[f"accuracy_{e.prompt_version}"] = e.accuracy
+            if e.avg_cost_usd is not None:
+                out[f"avg_cost_{e.prompt_version}"] = e.avg_cost_usd
+    return out
+
+
 class Recommendation(_Model):
-    """Structured output of the Mistral Large 4 supervisor, validated by Python."""
-    id: str
-    created_at: datetime
-    action: Action
-    current_prompt_version: str
-    proposed_prompt_version: Optional[str] = None
-    explanation: str
+    """Part B's recommendation dict (src/supervisor/supervisor.py:recommend)."""
+    model_config = ConfigDict(frozen=True, extra="allow")   # keeps B's `context`
+    recommendation_id: str
     forecast_id: str
-    evidence: list[PromptEval] = Field(default_factory=list)
-    trace_url: Optional[str] = None       # Langfuse trace of the supervisor run
+    agent_id: str
+    created_at: datetime
+    cutoff_timestamp: datetime
+    current_prompt: str
+    target_prompt: Optional[str] = None
+    status: str                           # PENDING | EXECUTED | REJECTED
+    action: Action
+    reason: str
+    projected_cost_usd: Optional[float] = None
+    budget_usd: Optional[float] = None
+    trace_url: Optional[str] = None
 
 
 class Approval(_Model):
-    """Human decision on a recommendation."""
+    """One decision event (Part B audit log)."""
     recommendation_id: str
     approved: bool
     timestamp: datetime
-    execution_result: str                 # "applied: …", "rejected: no change", "already decided: no change"
+    execution_result: str                 # EXECUTED | REJECTED | …
     decided_by: str = "operator"
+    action: Optional[str] = None
+
+
+class BudgetCheck(_Model):
+    """Recorded worker spend + next-10-minute forecast vs the operator's budget.
+    at_risk is None when it can't be computed (spend or forecast unavailable)."""
+    budget_usd: float
+    spend_usd: Optional[float] = None
+    forecast_p50_usd: Optional[float] = None
+    forecast_p90_usd: Optional[float] = None
+    use_p90: bool = True
+    projected_usd: Optional[float] = None
+    at_risk: Optional[bool] = None
+    reason: str = ""
+
+
+def budget_check(budget_usd: float, spend_usd: Optional[float], forecast: Optional[Forecast],
+                 *, use_p90: bool = True) -> BudgetCheck:
+    p50 = forecast.total_p50 if forecast else None
+    p90 = forecast.total_p90 if forecast else None
+    base = dict(budget_usd=budget_usd, spend_usd=spend_usd, forecast_p50_usd=p50,
+                forecast_p90_usd=p90, use_p90=use_p90)
+    if spend_usd is None:
+        return BudgetCheck(**base, reason="unavailable: no priced worker spend yet")
+    if forecast is None:
+        return BudgetCheck(**base, reason="unavailable: no forecast yet")
+    projected = spend_usd + (p90 if use_p90 else p50)
+    return BudgetCheck(**base, projected_usd=projected, at_risk=projected > budget_usd,
+                       reason="conditional on the workload continuing unchanged")
+
+
+class SupervisionState(_Model):
+    agent_id: str = AGENT_ID
+    active_prompt: Optional[str] = None   # v1 | v2
+    paused: bool = False
+    pending: Optional[Recommendation] = None
+    latest: Optional[Recommendation] = None   # most recent recommendation (any status)
+    decisions: list[Approval] = Field(default_factory=list)
