@@ -1,6 +1,6 @@
 """Read the same operator-supplied V1/V2 measurements for the CLI and dashboard."""
 from math import isclose
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,7 +11,7 @@ class VersionMeasurement(BaseModel):
     model_config = ConfigDict(strict=True, allow_inf_nan=False)
     sample_size: int = Field(gt=0)
     accuracy: float = Field(ge=0, le=1)
-    avg_cost_usd: float | None = Field(ge=0)
+    avg_cost_usd: Annotated[float, Field(ge=0)] | None
 
 
 class MeasuredEvidence(BaseModel):
