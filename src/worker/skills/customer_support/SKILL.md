@@ -25,7 +25,8 @@ account changes, permission changes, or disclosure of customer data.
 
 - `search_policies(query)` is read-only and returns candidate identifiers.
 - `lookup_policy(policy_id)` is read-only and returns exact policy evidence.
-- No tool in this skill touches a real customer system.
+- `classify_request(query)` uses the JSON policy catalog. Resolve the recipient before advising on ambiguous workspace access. Suspected unauthorized access goes to security.
+- `search_microsoft_learn(policy_id)` searches fixed public documentation topics for Teams meetings or OneDrive sync. Only validated article URLs supplement the local answer. Workspace invitations and access changes require an authorized owner.
 
 ## Output quality
 

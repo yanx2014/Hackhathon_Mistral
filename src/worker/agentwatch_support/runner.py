@@ -8,11 +8,13 @@ from .prompts import prompt_version
 from .supervisor_state import WorkerControlUnavailable, WorkerPaused, control_enabled
 
 
-def public_response(state):
+def public_response(state, *, include_documentation=False):
     """JSON-safe frontend contract, for a completed customer turn."""
     keys = ("session_id", "run_id", "turn_id", "status", "token_usage", "final_response",
             "trace_id", "pending_action", "approval_status", "prompt_version", "fallback_used")
     result = {key: state.get(key) for key in keys}
+    if include_documentation:
+        result["documentation"] = state.get("documentation") or {}
     return result
 
 

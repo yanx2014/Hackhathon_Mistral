@@ -31,7 +31,8 @@ def now():
 
 
 class SessionService:
-    def __init__(self, path=None, run_dir=None, skill=None):
+    def __init__(self, path=None, run_dir=None, skill=None, *, supervisor_path=None):
+        self.supervisor_path = supervisor_path
         self.path = PROJECT_ROOT / (path or os.getenv("AGENTWATCH_CHECKPOINT_DB", "data/checkpoints/agentwatch.sqlite"))
         self.run_dir = PROJECT_ROOT / (run_dir or os.getenv("AGENTWATCH_RUN_DIR", "data/runs"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +121,7 @@ class SessionService:
             body = {k: state.get(k) for k in ("session_id", "turn_id", "run_id", "ticket_id", "ticket_text",
                     "started_at", "completed_at", "final_response", "approval_status", "token_usage",
                     "trace_id", "prompt_version", "fallback_used", "last_model_error_type", "structured_output_attempts",
-                    "structured_output_failures", "status", "mode", "auto_approve")}
+                    "structured_output_failures", "status", "mode", "auto_approve", "documentation")}
             try:
                 event = json.dumps(event_store.make_event(state, self.policy_version))
             except Exception as exc:
@@ -185,7 +186,7 @@ class SessionService:
                 raise ValueError("Resolve or resume the pending turn first")
             # Read the B gate once per new invocation, before reserving a request.
             # An interrupted turn may resume only if unpaused, with its checkpointed prompt.
-            selected = approved_prompt()
+            selected = approved_prompt(self.supervisor_path)
             if not snapshot.next and selected is None:
                 selected = prompt_version(version)
             # Reserve caller-supplied UUIDs across sessions before any model request.
@@ -224,7 +225,7 @@ class SessionService:
             snapshot = self._sync(sid)
             if snapshot.interrupts or not snapshot.next:
                 raise ValueError("No interrupted execution to retry")
-            approved_prompt()  # Pause blocks resumption; do not replace the pinned checkpoint prompt.
+            approved_prompt(self.supervisor_path)  # Pause blocks resumption; do not replace the pinned checkpoint prompt.
             return self._invoke(sid, snapshot.values["run_id"], snapshot.values["mode"], None)
 
     def _invoke(self, sid, run_id, mode, command):

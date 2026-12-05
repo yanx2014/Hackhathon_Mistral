@@ -5,6 +5,8 @@ from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 
+from agentwatch_support.classification import classify_request
+from agentwatch_support.microsoft_learn import search_microsoft_learn
 from agentwatch_support.guardrails import validate_ticket
 from agentwatch_support.runner import public_response
 from agentwatch_support.session_service import SessionService
@@ -26,6 +28,16 @@ def policy_server(skill):
         evidence = lookup_policy(skill, policy_id)
         return {**evidence, "customer_guidance": skill.by_id(policy_id).customer_guidance}
 
+    @server.tool(name="classify_request")
+    def classify(query: str) -> dict[str, Any]:
+        """Classify a standalone request against the local policy catalog."""
+        return classify_request(skill, query)
+
+    @server.tool(name="search_microsoft_learn")
+    def documentation(policy_id: str, topic: str = "general") -> dict[str, Any]:
+        """Get official troubleshooting links for a supported policy. Teams also accepts join, recording or devices."""
+        return search_microsoft_learn(policy_id, topic)
+
     @server.resource("agentwatch://policies/catalog", mime_type="application/json")
     def catalog() -> dict[str, Any]:
         """List the version and policy IDs available to this server."""
@@ -43,9 +55,10 @@ def chat_server(service, mode):
         return service.get_session(service.create_session())
 
     @server.tool()
-    def send_message(session_id: UUID, message: str, run_id: UUID) -> dict[str, Any]:
+    def send_message(session_id: UUID, message: str, run_id: UUID, include_documentation: bool = False) -> dict[str, Any]:
         """Answer one user message. Reuse its run UUID when retrying the same submission."""
-        return public_response(service.send_message(str(session_id), message, mode=mode, run_id=str(run_id)))
+        return public_response(service.send_message(str(session_id), message, mode=mode, run_id=str(run_id)),
+                               include_documentation=include_documentation)
 
     @server.tool()
     def get_messages(session_id: UUID) -> list[dict[str, str]]:

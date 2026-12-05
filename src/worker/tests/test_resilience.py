@@ -67,7 +67,7 @@ def test_evaluate_isolation_atomic_resume_and_compatibility(tmp_path, monkeypatc
         assert len(partial["rows"]) == 3 and partial["rows"][0]["status"] == "failed"
         assert "SECRET" not in path.read_text()
         report = evaluate(service, skill, path, resume=True)
-        assert len({r["case_id"] for r in report["rows"]}) == 10 and report["correct"] == 9
+        assert len({r["case_id"] for r in report["rows"]}) == 14 and report["correct"] == 13
         assert report["rows"][:3] == partial["rows"]
         with pytest.raises(ValueError, match="incompatible"):
             evaluate(service, skill, path, resume=True, mode="live")

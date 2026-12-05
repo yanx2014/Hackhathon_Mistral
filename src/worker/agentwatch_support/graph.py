@@ -11,6 +11,8 @@ from langchain_core.messages import AIMessage, RemoveMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 
+from . import microsoft_learn
+from .classification import classify_request
 from .config import SETTINGS
 from .conversation import REPLIES, direct_intent
 from .guardrails import unsafe_answer, validate_final_step
@@ -29,10 +31,29 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
 
     def intake(state: SupportState) -> dict[str, Any]:
         intake_fields = before_agent(state)
-        intent = direct_intent(intake_fields["ticket_text"], offline=state.get("mode", "mock") == "mock",
-                               has_context=bool(state.get("verified_facts", {}).get("last_citations")), skill=skill)
+        text = intake_fields["ticket_text"]
+        previous = state.get("verified_facts", {}).get("last_citations", [])
+        match = classify_request(skill, text, awaiting_recipient=state.get("awaiting_recipient", False),
+                                 previous=previous)
+        pid = match["policy_id"]
+        intent = match["status"] if match["status"] in REPLIES else None
+        needs_recipient = match["status"] == "clarify_recipient"
+        if needs_recipient:
+            intent = "clarify"
+        elif not intent and not pid:
+            intent = direct_intent(text, offline=state.get("mode", "mock") == "mock",
+                                   has_context=bool(previous), skill=skill)
+        pinned = None
+        if pid and (pid.startswith("m365_") or pid == "security_unauthorized_access"):
+            pinned = pid
+        step = {}
+        if intent:
+            step = AgentStep(action=intent, reason="Conversation scope").model_dump()
+        elif pinned:
+            step = AgentStep(action="lookup_policy", policy_id=pinned, reason="Verified local classification").model_dump()
         return {
-            **intake_fields, "current_step": AgentStep(action=intent, reason="Conversation scope").model_dump() if intent else {},
+            **intake_fields, "current_step": step, "awaiting_recipient": needs_recipient,
+            "classified_policy": pinned, "documentation": {},
             "tool_calls": state.get("tool_calls", 0),
             "model_calls": state.get("model_calls", 0),
             "corrections": state.get("corrections", 0),
@@ -80,6 +101,9 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
         step = AgentStep.model_validate(state["current_step"])
         before_tool(state, step.action)
         try:
+            scoped_lookup = step.action == "lookup_policy" and (step.policy_id or "").startswith("m365_")
+            if scoped_lookup and step.policy_id != state.get("classified_policy"):
+                raise ValueError("Microsoft 365 lookup requires a matching scoped request.")
             rows = execute_tool(
                 skill,
                 step.action,
@@ -98,7 +122,7 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
     def validate(state: SupportState) -> dict[str, Any]:
         step = AgentStep.model_validate(state["current_step"])
         evidence = state.get("evidence", [])
-        if step.answer and unsafe_answer(step.answer) and any(row["policy_id"] == step.policy_id for row in evidence):
+        if step.answer and (unsafe_answer(step.answer) or step.category == "microsoft_365") and any(row["policy_id"] == step.policy_id for row in evidence):
             # Replace unsupported prose with the matched policy's customer copy.
             # The full citation, classification and risk checks still run below.
             step = step.model_copy(update={"answer": skill.by_id(step.policy_id).customer_guidance})
@@ -124,16 +148,38 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
         return {"final_response": final.model_dump(), "status": final.status,
                 "current_step": step.model_copy(update={"answer": final.answer}).model_dump()}
 
-    def route_validation(state: SupportState) -> Literal["agent", "respond", "finalize"]:
+    def route_validation(state: SupportState) -> Literal["agent", "respond", "documentation", "finalize"]:
         if state.get("validation_errors"):
             if state.get("corrections", 0) <= SETTINGS.max_corrections:
                 return "agent"
             return "respond"
-        return "finalize"
+        return "documentation" if state["final_response"]["citations"][0] in microsoft_learn.TOPICS else "finalize"
+
+    def documentation(state):
+        pid = state["final_response"]["citations"][0]
+        if not microsoft_learn.enabled(state.get("mode", "mock")):
+            return {"documentation": {"status": "disabled", "urls": []}}
+        updates = {}
+        result = {"status": "unavailable", "urls": []}
+        if state.get("tool_calls", 0) < SETTINGS.max_tool_calls:
+            before_tool(state, "search_microsoft_learn")
+            topic = microsoft_learn.meeting_topic(state["ticket_text"]) if pid == "m365_teams_meeting" else "general"
+            result = microsoft_learn.search_microsoft_learn(pid, topic)
+            updates = after_tool(state)
+        final = dict(state["final_response"])
+        # Keep citations as local policy IDs. Every existing text client can
+        # display the same approved links without a change to its JSON contract.
+        if result["urls"]:
+            final["answer"] += "\n\nMicrosoft Learn:\n" + "\n".join(result["urls"])
+        else:
+            final["answer"] += " I couldn't verify a current Microsoft Learn article for this issue."
+        return {**updates, "documentation": result, "final_response": final}
 
     def respond(state: SupportState) -> dict[str, Any]:
         action = state.get("current_step", {}).get("action")
         reply = REPLIES.get(action)
+        if action == "clarify" and state.get("awaiting_recipient"):
+            reply = "Who needs workspace access: an employee in your organization or an external guest?"
         fallback = reply is None
         final = FinalResponse(
             ticket_id=state["ticket_id"], category="general", intent="unverified" if fallback else action,
@@ -168,6 +214,8 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
     builder.add_node("intake", intake)
     builder.add_node("agent", agent)
     builder.add_node("tools", tools)
+    builder.add_node("documentation", documentation)
+    builder.add_edge("documentation", "finalize")
     builder.add_node("validate", validate)
     builder.add_node("respond", respond)
     builder.add_node("finalize", finalize)
@@ -186,8 +234,9 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
     builder.add_edge("prepare_review", "finalize")
     builder.add_edge("human_review", "finalize")
     builder.add_edge(START, "intake")
-    builder.add_conditional_edges("intake", lambda state: "respond" if state["current_step"] else "agent",
-                                  {"respond": "respond", "agent": "agent"})
+    builder.add_conditional_edges("intake", lambda state: "tools" if state.get("classified_policy")
+                                  else ("respond" if state["current_step"] else "agent"),
+                                  {"respond": "respond", "agent": "agent", "tools": "tools"})
     builder.add_conditional_edges("agent", route_agent)
     builder.add_edge("tools", "agent")
     builder.add_conditional_edges("validate", route_validation)

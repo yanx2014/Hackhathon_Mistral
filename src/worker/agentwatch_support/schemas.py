@@ -20,6 +20,7 @@ class PolicyRecord(BaseModel):
     policy: str
     sample_ticket: str
     customer_guidance: str
+    match_groups: list[list[str]] = Field(default_factory=list)
     match_phrases: list[str] = Field(min_length=1)
 
 

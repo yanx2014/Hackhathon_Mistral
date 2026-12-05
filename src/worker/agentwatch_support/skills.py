@@ -40,12 +40,18 @@ class CustomerSupportSkill:
         raise KeyError(f"Unknown policy id: {policy_id}")
 
     @staticmethod
-    def _phrase_score(policy: PolicyRecord, query: str) -> int:
+    def phrase_score(policy: PolicyRecord, query: str) -> int:
+        if policy.match_groups:
+            matched = all(
+                any(re.search(r"\b" + re.escape(term) + r"\b", query, re.I) for term in group)
+                for group in policy.match_groups
+            )
+            return 10 if matched else 0
         return max((len(phrase.split()) for phrase in policy.match_phrases
                     if re.search(r"\b" + re.escape(phrase) + r"\b", query, re.I)), default=0)
 
     def has_topic(self, query: str) -> bool:
-        return any(self._phrase_score(policy, query) for policy in self.bundle.policies)
+        return any(self.phrase_score(policy, query) for policy in self.bundle.policies)
 
     def search(self, query: str, limit: int = 3) -> list[PolicyRecord]:
         terms = tokenize(query)
@@ -54,7 +60,7 @@ class CustomerSupportSkill:
             searchable = " ".join(
                 [policy.id, policy.category, policy.intent, policy.policy, policy.sample_ticket]
             )
-            return (self._phrase_score(policy, query), len(terms & tokenize(searchable)), policy.id)
+            return (self.phrase_score(policy, query), len(terms & tokenize(searchable)), policy.id)
 
         ranked = sorted(self.bundle.policies, key=score, reverse=True)
         return ranked[:limit]

@@ -11,3 +11,4 @@ psycopg[binary]==3.3.9
 clickhouse-connect==1.14.0
 filelock==4.3.3
 mcp==1.30.0
+httpx>=0.28,<0.29

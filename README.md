@@ -17,11 +17,17 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env              # fill in locally, never commit
 streamlit run src/dashboard/app.py
-python -m pytest -q                # A, B and C tests
+python -m pytest -q                # repository and worker tests
 ```
 
 Open http://localhost:8501. The two big tabs at the top switch between **Dashboard** and **Assistant**;
 the sidebar holds the shared settings (budget for the next 10 minutes, data mode, operator name).
+
+### Customer support chat
+
+On the **Assistant** tab, choose **Customer support** for employee and guest workspace access, Teams meetings, OneDrive sync and the existing billing, account, sales and technical requests. Each conversation uses the worker in `src/worker`. You can also launch its CLI from the repository root with `python src/worker/support_chat.py --mode mock`.
+
+The support page uses live Mistral when `MISTRAL_API_KEY` is configured. Set `AGENTWATCH_SUPPORT_MODE=mock` for the deterministic worker. Microsoft Learn search defaults to on for live turns and off for mock turns. Set `AGENTWATCH_LEARN_SEARCH=1` or `0` to override it. The [worker handoff](src/worker/FRONTEND_HANDOFF.md#microsoft-365-in-the-dashboard) describes the four routes, output fields and search boundaries.
 
 ### Live data
 With the `CLICKHOUSE_*` keys in `.env` (and `clickhouse-connect`, included in `requirements.txt`) the

@@ -11,7 +11,7 @@ The Python worker runs as a local support chat or as a service called by a trust
 | Read conversation | `get_messages(id)` and `get_history(id)` | Use messages for chronological chat bubbles, including the first assistant message. Use history for completed-turn metadata, results and citations. |
 | Maintain context | Message reducer, eight recent messages, capped extractive summary, verified citations and last routing facts | Follow-ups can refer to an earlier turn. Older messages remain in local history. The model input drops older context first when approaching the configured character budget. |
 | Resolve interrupted execution | `retry(id)` or interactive `/retry` | Resume a checkpointed run after process interruption. |
-| Classify and propose a route | Bounded LangGraph loop with search and exact policy lookup | Show policy citation, category, intent, priority, proposed route and customer answer. The worker proposes internal routes for ten fictional policies. |
+| Classify and propose a route | Bounded LangGraph loop with search and exact policy lookup | Show policy citation, category, intent, priority, proposed route and customer answer. The worker proposes internal routes for fourteen support policies. |
 | Answer sensitive requests | Immediate `escalated` response | Display the verified guidance and suggested specialist team. No reviewer interaction or account mutation occurs. |
 | Recover from malformed output and rate limits | Native typed Mistral decisions, two bounded retries, failure metadata, safe terminal fallback | Show the returned official support next step on exhaustion. A complete answer after lookup has a non-null policy ID, grounded fields, citations and customer text. |
 | Choose worker mode and version | `mode="mock"` or `"live"`, `version="support-v1"` or `"support-v2"` | Mock is deterministic. Live uses the configured Mistral model. Each turn pins its prompt version. Expose prompt configuration only to the appropriate operator. |
@@ -21,6 +21,25 @@ The Python worker runs as a local support chat or as a service called by a trust
 | Review dataset candidates | `export_training_candidates.py`, followed by explicit per-example review | A validated positive-feedback event or eligible historical human-reviewed event can become a candidate. A dataset reviewer decides admission. Delivery alone supplies no dataset-review consent. Review instructions are in the dataset card. |
 
 See the [current change and test report](CHAT_WORKFLOW_REPORT.md) for the verified release.
+
+## Microsoft 365 in the dashboard
+
+Select **Assistant → Customer support**. This mode calls the worker's `SessionService` directly and starts with its persisted welcome. The CLI can reopen the same session when it uses the same checkpoint database. **New support conversation** creates a fresh session.
+
+| Intent | Suggested route | Public documentation |
+|---|---|---|
+| `internal_workspace_access` | `workspace_owner` | Local policy |
+| `external_guest_access` | `external_collaboration_team` | Local policy, specialist review |
+| `teams_meeting_support` | `collaboration_support` | Microsoft Learn meeting, join, device or recording articles |
+| `onedrive_sync` | `workplace_it` | Microsoft Learn sync articles |
+
+The answer includes verified links when available. `final_response.citations` contains policy IDs. For machine-readable links use `public_response(state, include_documentation=True)` or the chat MCP's `include_documentation` option. The additional `documentation` object contains `status` and `urls` for eligible cases. Other requests return an empty object. Lookup failures retain local guidance. The worker sends fixed topic searches and excludes ticket text, search snippets and external hosts.
+
+### Verification on Windows
+
+The repository suite passed 204 tests and five subtests with the ClickHouse integration enabled. The deterministic evaluator and the live Mistral evaluator each matched all 14 synthetic policy cases. The original ten-ticket cost comparison retains its fixed membership.
+
+A live Streamlit run opened the Assistant tab, clarified the recipient, classified external guest access, and returned scoped Learn links for Teams joining and OneDrive sync in the same session. A separate dashboard-to-CLI test reopened a dashboard conversation from the worker process and checked its persisted turns. Cross-store verification matched a reopened worker turn across SQLite, JSONL, Langfuse and a connection-local temporary ClickHouse table. The live checks used synthetic tickets, temporary checkpoints and disabled operational ClickHouse publishing.
 
 ## Trusted backend example
 
@@ -58,8 +77,8 @@ For a scriptable process interface use `python -m agentwatch_support.runner sess
 
 ## Verification and release
 
-- `scripts/Test-AgentWatch.ps1` runs offline unit and integration tests and evaluates the ten deterministic fixtures.
-- `scripts/Test-AgentWatch.ps1 -ClickHouseIntegration -EvaluationMode live` includes the database round trip and evaluates the ten synthetic cases against Mistral. The database test uses a session-scoped Memory table with a random name. Evaluation leaves operational ClickHouse publishing disabled by default.
+- `scripts/Test-AgentWatch.ps1` runs offline unit and integration tests and evaluates the fourteen deterministic fixtures.
+- `scripts/Test-AgentWatch.ps1 -ClickHouseIntegration -EvaluationMode live` includes the database round trip and evaluates the fourteen synthetic cases against Mistral. The database test uses a session-scoped Memory table with a random name. Evaluation leaves operational ClickHouse publishing disabled by default.
 - `python verify_live.py` checks a live follow-up after reopening SQLite, reads back its Langfuse observations and matches its JSONL event against a temporary table in the configured ClickHouse account. The script removes its temporary database resources.
 - `tests/test_conversations.py` covers independent sessions, context rollover, immediate specialist responses across processes, concurrent replay, redaction, event-delivery recovery and dataset decisions. `tests/test_resilience.py` covers malformed decisions, rate limits, authentication errors and evaluator restart. `tests/test_clickhouse.py` covers analytics payload selection, outage fallback and the optional real driver round trip.
 
@@ -92,4 +111,4 @@ Start the servers as local child processes. In clients that accept `mcpServers`,
 }
 ```
 
-The chat tools are `create_session`, `send_message`, `get_messages`, `retry_turn` and `close_session`. Set the chat server's launch mode to `live` for real inference. The policies server exposes `search_policies`, `lookup_policy` and the read-only resource `agentwatch://policies/catalog`. Both servers use the local trusted-client boundary. A browser frontend should call them through its authenticated backend.
+The chat tools are `create_session`, `send_message`, `get_messages`, `retry_turn` and `close_session`. Set the chat server's launch mode to `live` for real inference. The policies server exposes `classify_request`, `search_policies`, `lookup_policy`, `search_microsoft_learn` and the read-only resource `agentwatch://policies/catalog`. Both servers use the local trusted-client boundary. A browser frontend should call them through its authenticated backend.

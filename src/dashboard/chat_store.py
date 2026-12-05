@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -60,11 +61,14 @@ class ChatStore:
         with self._db() as db:
             db.executescript(SCHEMA)
 
-    def _db(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys = ON")
-        return db
+    @contextmanager
+    def _db(self):
+        # SQLite's transaction context commits or rolls back. Explicitly close
+        # the handle as well so Windows can release it at the end of each operation.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            yield db
 
     # ------------------------------------------------------------------ conversations
     def create(self, title: str) -> str:

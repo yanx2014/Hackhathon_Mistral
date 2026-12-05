@@ -27,7 +27,8 @@ def test_resume_checks_paid_ticket_and_finishes_evidence(tmp_path, monkeypatch):
     monkeypatch.setattr(collector.time, "sleep", lambda _: None)
     monkeypatch.setattr(SessionService, "send_message", Mock(side_effect=AssertionError("duplicate paid call")))
 
-    policies = CustomerSupportSkill.load().bundle.policies
+    skill = CustomerSupportSkill.load()
+    policies = [skill.by_id(pid) for pid in collector.COHORT_POLICY_IDS]
     rows = [{"version": v, "case": p.id, "correct": True, "cost_usd": 0.001,
              "trace_id": str(i), "start_epoch": 0.0}
             for v in ("V1", "V2") for i, p in enumerate(policies)]

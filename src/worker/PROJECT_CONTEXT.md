@@ -1,6 +1,6 @@
 # AgentWatch project context
 
-The handoff below records the earlier design. For the current direct-reply workflow and integration contract, see [the change report](CHAT_WORKFLOW_REPORT.md) and [frontend handoff](FRONTEND_HANDOFF.md).
+The [frontend handoff](FRONTEND_HANDOFF.md#microsoft-365-in-the-dashboard) documents Microsoft 365 support, scoped search and the dashboard connection. The handoff below records the earlier design. For the current direct-reply workflow and integration contract, see [the change report](CHAT_WORKFLOW_REPORT.md) and [frontend handoff](FRONTEND_HANDOFF.md).
 
 **Handoff · 5 December 2026 · Person D, monitored support agent**
 

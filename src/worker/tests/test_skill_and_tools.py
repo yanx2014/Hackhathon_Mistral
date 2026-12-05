@@ -13,12 +13,12 @@ def skill() -> CustomerSupportSkill:
 
 
 def test_attached_policy_bundle_is_valid(skill: CustomerSupportSkill) -> None:
-    assert skill.bundle.schema_version == "1.1"
-    assert len(skill.bundle.policies) == 10
-    assert len({policy.id for policy in skill.bundle.policies}) == 10
+    assert skill.bundle.schema_version == "1.2"
+    assert len(skill.bundle.policies) == 14
+    assert len({policy.id for policy in skill.bundle.policies}) == 14
 
 
-@pytest.mark.parametrize("index", range(10))
+@pytest.mark.parametrize("index", range(14))
 def test_each_sample_finds_its_own_policy(skill: CustomerSupportSkill, index: int) -> None:
     policy = skill.bundle.policies[index]
     assert select_policy_mock(skill, policy.sample_ticket).id == policy.id

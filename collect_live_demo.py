@@ -19,6 +19,14 @@ from agentwatch_backend import ch_client, controls, readiness, verify_ticket
 from src.supervisor.controls import Controls
 
 
+# Versioned membership keeps historical comparisons and paid cohort resumes valid.
+COHORT_POLICY_IDS = (
+    "billing_double_charge", "billing_refund", "account_cancellation", "technical_login",
+    "technical_password_reset", "technical_dashboard", "sales_upgrade", "billing_invoice",
+    "security_unauthorized_access", "sales_enterprise",
+)
+
+
 class TicketMeasurement(TypedDict):
     version: str
     case: str
@@ -51,9 +59,8 @@ def main() -> None:
     print(run, flush=True)
     benchmark = run / "benchmark-v1.sqlite"
     Controls(str(benchmark)).init_worker("support-agent", prompt="V1")
-    policies = CustomerSupportSkill.load().bundle.policies
-    if len(policies) != 10:
-        raise ValueError("This run requires the fixed set of ten support tickets")
+    skill = CustomerSupportSkill.load()
+    policies = [skill.by_id(pid) for pid in COHORT_POLICY_IDS]
     lock = FileLock(run / "collection.lock")
     lock.acquire(timeout=0)
     result_file = run / "results.json"
