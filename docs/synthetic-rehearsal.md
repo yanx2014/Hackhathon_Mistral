@@ -35,6 +35,21 @@ export HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 TIMESTRAL_LOCAL_FILES_ONLY=1
 python rehearsal_synthetic.py
 ```
 
+If the snapshot is already cached, verify it without downloading or modifying
+anything and run the local CPU smoke with all providers disabled:
+
+```sh
+. .venv/bin/activate
+export HF_HOME="$HOME/.cache/agentwatch-timestral"
+PYTHON="$VIRTUAL_ENV/bin/python" sh scripts/cache_timestral_rehearsal.sh "$HF_HOME" --verify-only &&
+  HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 TIMESTRAL_LOCAL_FILES_ONLY=1 python rehearsal_synthetic.py
+```
+
+Use the same `HF_HOME` that was populated during installation. A successful smoke
+prints `timestral: actual_local_inference` and two simulated dashboard outcomes:
+`REJECTED` stays at V2; `EXECUTED` switches temporary SQLite to V1. No hosted
+model, Langfuse, ClickHouse or worker calls are made.
+
 If you cannot install Torch or fetch the weights on the demo machine, add
 `--recorded-timestral` explicitly. This uses the checked-in
 [`examples/agentwatch-e2e.synthetic.json`](../examples/agentwatch-e2e.synthetic.json)

@@ -69,3 +69,29 @@ LIMIT 5;
 ```
 
 `python -m unittest discover -s tests -v` runs offline integration-boundary unit tests. Separately verified with public pinned weights and local persistent ClickHouse engine chDB: **58 fixture observations ingested, 0 duplicates on repeat**, ten real p10/p50/p90 values saved/read back, and ten synthetic holdout labels scored against the fixed baseline. No Langfuse/ClickHouse Cloud qualification or real-traffic improvement claimed. Cloud access and project IDs must be confirmed by the team. No main merge.
+
+## Initialize and check ClickHouse forecast storage without a forecast
+
+From the repository root with the existing virtual environment active and the
+ignored local `.env` loaded, use database `agentwatch` and the team's verified
+HTTPS port `443`:
+
+```sh
+python -m src.forecasting.storage_probe
+python -m src.forecasting.storage_probe --probe
+```
+
+The first command creates `agentwatch.agentwatch_forecasts` only if absent and
+checks the existing ordered column names/types. It never replaces, alters or
+inserts into an existing table. The second includes that initialization, checks
+the current role's INSERT/SELECT grants on the canonical table without writing
+to it, and actually creates, writes and reads one labelled `fixture` in a
+randomly named isolated MergeTree table. It drops only the probe table it
+confirmed creating. If cleanup is denied, the report identifies that probe
+table; do not drop the canonical table. The probe makes no inference or hosted
+model calls and leaves `--for-b` fixture rejection unchanged.
+
+`status=ok` plus `probe_insert`, `probe_select` and `probe_cleanup` all
+`ok` is the readiness receipt. `canonical_grants_unconfirmed` means the probe
+worked but canonical grants are not established. Do not treat either a `SELECT 1`
+or a successful isolated probe alone as a live forecast write.
