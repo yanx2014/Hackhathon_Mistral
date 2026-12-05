@@ -149,7 +149,7 @@ class AssistantPageTest(Offline):
             at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
         self.assertTrue(at.chat_input[0].disabled)
-        self.assertTrue(any("MISTRAL_API_KEY" in w.value for w in at.warning))
+        self.assertTrue(any("MISTRAL_API_KEY" in m.value and "aw-notice" in m.value for m in at.markdown))
 
     def test_question_streams_reply_with_sources_and_new_clears(self):
         fake = FakeMistral()

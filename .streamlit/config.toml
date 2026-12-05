@@ -1,0 +1,15 @@
+[client]
+toolbarMode = "minimal"   # hides "Deploy"
+
+[theme]
+base = "light"
+primaryColor = "#111827"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f7f7f8"
+textColor = "#111827"
+borderColor = "#e5e7eb"
+baseRadius = "0.6rem"
+font = "sans-serif"
+
+[browser]
+gatherUsageStats = false

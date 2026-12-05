@@ -232,7 +232,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertEqual(metrics["Worker requests"], "0")
         ask = next(b for b in at.button if b.label.startswith("🧠"))
         self.assertTrue(ask.disabled)
-        self.assertTrue(any("agent_role=unknown" in i.value for i in at.info))
+        self.assertTrue(any("agent_role=unknown" in c.value for c in at.caption))
 
     def test_demo_scenario_ask_and_approve(self):
         at = self._run("demo")

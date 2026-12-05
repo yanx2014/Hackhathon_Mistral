@@ -20,7 +20,7 @@ import plotly.graph_objects as go  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from src.common.contracts import Action, budget_check  # noqa: E402
-from src.dashboard import backend, sample_data  # noqa: E402
+from src.dashboard import backend, sample_data, ui  # noqa: E402
 
 NA = "unavailable"
 WINDOW_MIN = 60
@@ -87,7 +87,10 @@ def secs(ms) -> str:
 def base_layout(fig: go.Figure, height: int = 320, ytitle: str = ""):
     fig.update_layout(height=height, margin=dict(l=10, r=10, t=30, b=10),
                       legend=dict(orientation="h", y=-0.2), yaxis_title=ytitle,
-                      hovermode="x unified")
+                      hovermode="x unified", template="plotly_white",
+                      font=dict(family="Inter, system-ui, sans-serif", size=12, color="#374151"))
+    fig.update_yaxes(rangemode="tozero", gridcolor="#f3f4f6")
+    fig.update_xaxes(gridcolor="#f9fafb")
     return fig
 
 
@@ -142,41 +145,9 @@ def cached(name: str, scenario: str):
 
 
 # --------------------------------------------------------------------------- sidebar
-live = backend.is_live()
-with st.sidebar:
-    st.title("🛰️ AgentWatch")
-    st.caption("Track 5 · Agents watching agents")
-    if live:
-        st.markdown(badge("LIVE", "live") + " ClickHouse connected", unsafe_allow_html=True)
-    else:
-        st.markdown(badge("SAMPLE DATA", "sample"), unsafe_allow_html=True)
-        st.caption(backend._CH_REASON)
-        scen = st.radio("Sample scenario", sample_data.SCENARIOS,
-                        index=sample_data.SCENARIOS.index(sample_data.scenario()),
-                        format_func={"current": "current: unattributed, no costs",
-                                     "demo": "demo: full story"}.get, horizontal=False)
-        if scen != sample_data.scenario():
-            sample_data.set_scenario(scen)
-        if st.button("Reset sample approvals", width="stretch"):
-            backend.reset_sample_state()
-            st.rerun()
-    st.divider()
-    budget = st.number_input(
-        "Next 10 minutes budget (USD)", min_value=0.0, step=0.05, format="%.2f",
-        value=float(st.session_state.get("aw_budget", 0.0 if live else 0.10)),
-        help="Part B compares only the next ten minutes' P50 total against this budget.")
-    st.session_state["aw_budget"] = budget   # plain key: survives page switches
-    actor = st.text_input("Operator name (recorded with approvals)", value="operator")
-    auto = st.toggle("Auto-refresh every 30 s", value=False)
-    if st.button("↻ Refresh data", width="stretch"):
-        st.cache_data.clear()
-        st.rerun()
-    st.divider()
-    st.link_button("Open Langfuse project", LANGFUSE_URL, width="stretch")
-    st.caption("Forecasts: Timestral · Decisions: Mistral Large 4 · Data: ClickHouse · "
-               "Traces: Langfuse")
-
-scenario_key = "live" if live else sample_data.scenario()
+cfg = ui.settings()   # shared sidebar (src/dashboard/ui.py), rendered by the router
+live, budget, actor, auto = cfg.live, cfg.budget, cfg.actor, cfg.auto_refresh
+scenario_key = cfg.scenario_key
 
 
 # --------------------------------------------------------------------------- dashboard
@@ -203,8 +174,8 @@ def dashboard():
            if live else "<span style='color:#6b7280;font-size:.85rem'>synthetic rehearsal</span>")
         + "</div>", unsafe_allow_html=True)
     if not live:
-        st.warning(f"**SAMPLE DATA**, scenario *{sample_data.scenario()}*. Don't present these "
-                   f"numbers as results. Reason: {backend._CH_REASON}", icon="⚠️")
+        st.caption(f":material/info: Sample data, scenario **{sample_data.scenario()}**: "
+                   "not real results. Connect ClickHouse in `.env` to go live.")
 
     # ================================================================ 1. worker metrics
     st.markdown(f"### 1 · Worker metrics (last {WINDOW_MIN} min)")
@@ -215,7 +186,7 @@ def dashboard():
                          "worker calls have no provider cost.")
         else:
             cost_help = f"All {wm.request_count} worker calls priced."
-        k = st.columns(6)
+        k = st.container(border=True).columns(6)
         k[0].metric("Worker requests", num(wm.request_count))
         k[1].metric("Worker cost", usd(wm.cost_usd, 4), help=cost_help)
         k[2].metric("Input tokens", num(wm.input_tokens))
@@ -229,23 +200,32 @@ def dashboard():
         if wm.cost_usd is None:
             notes.append(f"Worker cost is **{NA}**: {cost_help} Missing costs are never counted as $0.")
         if notes:
-            st.info(" ".join(notes), icon="ℹ️")
+            st.caption(":material/info: " + " ".join(notes))
         st.caption(f"{wm.window_start_utc:%H:%M}–{wm.window_end_utc:%H:%M} UTC · "
                    + source_badge(wm_r), unsafe_allow_html=True)
 
     # ================================================================ 2. history
     st.markdown("### 2 · History: worker cost per minute")
-    if not df.empty:
+    if not df.empty and df["cost_usd"].isna().all():
+        # Nothing priced yet: show what *was* captured instead of an empty cost axis.
+        st.caption(f"Worker cost is {NA} for every minute in this window. "
+                   "Captured calls per minute are shown instead.")
+        fig = go.Figure([
+            go.Bar(x=df["minute_utc"], y=df["requests"], name="worker calls",
+                   marker_color=COLORS["actual"]),
+            go.Bar(x=df["minute_utc"], y=df["unattributed"], name="unattributed (agent_role=unknown)",
+                   marker_color="#d1d5db"),
+        ])
+        fig.update_layout(barmode="stack")
+        mark_decisions(fig, decisions)
+        st.plotly_chart(base_layout(fig, 260, "calls / min"), width="stretch")
+    elif not df.empty:
         fig = go.Figure()
         shade_versions(fig, df)
         fig.add_trace(go.Scatter(x=df["minute_utc"], y=df["cost_usd"], name="worker cost",
                                  mode="lines+markers", marker=dict(size=4),
                                  line=dict(color=COLORS["actual"], width=2.5)))
         mark_decisions(fig, decisions)
-        if df["cost_usd"].isna().all():
-            fig.add_annotation(text=f"Worker cost {NA} for every minute in this window",
-                               x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False,
-                               font=dict(size=14, color="#6b7280"))
         st.plotly_chart(base_layout(fig, 300, "USD / min"), width="stretch")
 
         c1, c2 = st.columns(2)
@@ -267,6 +247,7 @@ def dashboard():
             shade_versions(f, df)
             st.plotly_chart(base_layout(f, 240, "seconds"), width="stretch")
 
+    if not df.empty:
         n_na = int(df["cost_usd"].isna().sum())
         n_un = int((df["unattributed"] > 0).sum())
         st.caption(f"{n_na}/{len(df)} minutes with worker cost {NA} (gaps, not $0) · "

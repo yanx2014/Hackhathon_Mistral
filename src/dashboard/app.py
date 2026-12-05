@@ -19,10 +19,15 @@ try:  # load .env locally if present (never committed)
 except ImportError:
     pass
 
-st.set_page_config(page_title="AgentWatch", page_icon="🛰️", layout="wide")
+from src.dashboard import ui  # noqa: E402
+
+st.set_page_config(page_title="AgentWatch", page_icon=":material/monitoring:", layout="wide")
 
 HERE = Path(__file__).parent
-st.navigation([
-    st.Page(HERE / "views/dashboard.py", title="Dashboard", icon="📊", default=True),
-    st.Page(HERE / "views/assistant.py", title="Assistant", icon="💬"),
-]).run()
+page = st.navigation([
+    st.Page(HERE / "views/dashboard.py", title="Dashboard", icon=":material/monitoring:", default=True),
+    st.Page(HERE / "views/assistant.py", title="Assistant", icon=":material/forum:"),
+])
+ui.inject_css()
+ui.sidebar()
+page.run()
