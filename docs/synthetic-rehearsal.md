@@ -50,11 +50,14 @@ python rehearsal_synthetic.py --large4-no-langfuse
 
 This reuses the recorded pinned Timestral result, skips the dashboard and
 local inference, and uses no Langfuse, ClickHouse or SQLite. Part B validates
-the response. It sends at most one POST (768 max output tokens), with no retry,
+the response. It sends at most one POST (2,048 max output tokens), with no retry,
 redirect or fallback. A successful response is labelled
 **SYNTHETIC INPUT / REAL LARGE 4 INFERENCE**. The private local report includes
 the recommendation; nothing is registered or approved. No trace is produced.
-Do not rerun after an ambiguous timeout without checking usage.
+If the API reports a length stop or uses all 2,048 completion tokens,
+the command returns `incomplete_generation` without decoding or saving a
+recommendation. The report includes the sanitized `finish_reason` and usage,
+never the partial text. Do not rerun after an ambiguous timeout without checking usage.
 
 ## Optional one hosted Large 4 call and Langfuse trace
 
@@ -71,7 +74,7 @@ command arguments or files that are committed:
 Run `python rehearsal_synthetic.py --large4`. If local Timestral is blocked,
 `python rehearsal_synthetic.py --recorded-timestral --large4` still calls
 Large 4 with the authentic recorded synthetic forecast. The invocation sends
-at most **one POST**, with 768 max output tokens, no redirects and no retries.
+at most **one POST**, with 2,048 max output tokens, no redirects and no retries.
 The trace is marked SYNTHETIC, tagged supervisor and read back by trace ID.
 The report only marks a validated model recommendation and confirmed readback
 when both steps occur. Missing credentials fail closed after the local proof.

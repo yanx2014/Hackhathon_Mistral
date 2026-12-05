@@ -54,7 +54,7 @@ def test_one_post_only_and_synthetic_trace():
         response.status = 200
         response.read.return_value = json.dumps({
             "model": LARGE4, "usage": {"prompt_tokens": 23, "completion_tokens": 10},
-            "choices": [{"message": {"content": [{"type": "text", "text":
+            "choices": [{"finish_reason": "stop", "message": {"content": [{"type": "text", "text":
                          '{"action":"ROLLBACK_PROMPT","reason":"toy cost"}'}]}}],
         }).encode()
         assert remote(_context())["action"] == "ROLLBACK_PROMPT"
@@ -101,7 +101,7 @@ def test_no_langfuse_cli_uses_only_recording_and_one_request(tmp_path, monkeypat
         response.status = 200
         response.read.return_value = json.dumps({
             "model": LARGE4,
-            "choices": [{"message": {"content": '{"action":"ROLLBACK_PROMPT","reason":"toy cost"}'}}],
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"action":"ROLLBACK_PROMPT","reason":"toy cost"}'}}],
         }).encode()
         assert main() == 0
         connector.return_value.request.assert_called_once()
@@ -112,3 +112,58 @@ def test_no_langfuse_cli_uses_only_recording_and_one_request(tmp_path, monkeypat
     assert report["large4"]["recommendation"]["action"] == "ROLLBACK_PROMPT"
     assert "trace_id" not in report["large4"]
     assert os.environ["MISTRAL_API_KEY"] not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("finish", "tokens", "expected"), [
+    ("length", 20, "length"),
+    ("model_length", 20, "model_length"),
+    ("stop", MAX_TOKENS, "stop"),
+])
+def test_truncated_generation_reports_status_before_decoding(
+    finish, tokens, expected, tmp_path, monkeypatch, capsys,
+):
+    import sys
+    from rehearsal_synthetic import main
+
+    monkeypatch.setattr(sys, "argv", ["rehearsal_synthetic.py", "--large4-no-langfuse"])
+    monkeypatch.setenv("MISTRAL_API_KEY", "unit-test-placeholder")
+    with (
+        patch("rehearsal_synthetic.tempfile.mkdtemp", return_value=str(tmp_path)),
+        patch("rehearsal_synthetic.logging.disable"),
+        patch("rehearsal_synthetic.http.client.HTTPSConnection") as connector,
+    ):
+        response = connector.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({
+            "model": LARGE4, "usage": {"completion_tokens": tokens},
+            "choices": [{"finish_reason": finish,
+                         "message": {"content": "UNSAFE-TO-PRINT TRUNCATED TEXT"}}],
+        }).encode()
+        assert main() == 2
+        connector.return_value.request.assert_called_once()
+        data = json.loads(connector.return_value.request.call_args.kwargs["body"])
+        assert data["max_tokens"] == 2048
+        assert data["response_format"] == {"type": "json_object"}
+    report_text = (tmp_path / "report.synthetic.json").read_text()
+    report = json.loads(report_text)["large4"]
+    assert report["status"] == "incomplete_generation"
+    assert report["finish_reason"] == expected
+    assert report["usage"]["completion_tokens"] == tokens
+    assert report["attempts"] == 1
+    assert "recommendation" not in report
+    assert "UNSAFE-TO-PRINT" not in report_text + capsys.readouterr().out
+
+
+def test_unrecognized_finish_reason_is_redacted_and_rejected():
+    remote = _client()
+    with patch("rehearsal_synthetic.http.client.HTTPSConnection") as connector:
+        response = connector.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({
+            "model": LARGE4,
+            "choices": [{"finish_reason": "DO NOT LOG FREE TEXT",
+                         "message": {"content": '{"action":"ROLLBACK_PROMPT","reason":"toy cost"}'}}],
+        }).encode()
+        with pytest.raises(ValueError, match="did not report a completed response"):
+            remote(_context())
+    assert remote.finish_reason == "unrecognized"

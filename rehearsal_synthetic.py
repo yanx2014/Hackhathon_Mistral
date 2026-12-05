@@ -22,7 +22,9 @@ from synthetic_timestral import run_synthetic_forecast, synthetic_minutes
 ROOT = Path(__file__).resolve().parent
 BUNDLED = ROOT / "examples/agentwatch-e2e.synthetic.json"
 LARGE4 = "mistral-large-4-0"
-MAX_TOKENS = 768
+MAX_TOKENS = 2048
+FINISH_REASONS = frozenset({"stop", "length", "model_length", "error", "tool_calls", "content_filter", "function_call"})
+LIMIT_FINISH_REASONS = frozenset({"length", "model_length"})
 TRACE_HOSTS = {"https://cloud.langfuse.com", "https://us.cloud.langfuse.com",
                "https://jp.cloud.langfuse.com"}
 
@@ -119,6 +121,10 @@ def check_dashboard(proof, sandbox):
     return out
 
 
+class IncompleteGeneration(ValueError):
+    """The provider reached a generation limit; do not decode or use its message."""
+
+
 class Large4Once:
     """One HTTP request, optionally traced; no redirect, retry, or model fallback."""
 
@@ -127,6 +133,7 @@ class Large4Once:
         self.trace_id = None
         self.response_model = None
         self.usage = None
+        self.finish_reason = None
         if not with_langfuse:
             self.key = os.getenv("MISTRAL_API_KEY")
             if not self.key:
@@ -179,9 +186,20 @@ class Large4Once:
             finally:
                 conn.close()
             self.response_model = raw["model"]
-            self.usage = {k: v for k, v in raw.get("usage", {}).items()
+            usage = raw.get("usage")
+            self.usage = {k: v for k, v in (usage.items() if isinstance(usage, dict) else ())
                           if k in ("prompt_tokens", "completion_tokens", "total_tokens") and type(v) is int}
-            content = raw["choices"][0]["message"]["content"]
+            choice = raw["choices"][0]
+            finish = choice.get("finish_reason")
+            # Whitelist diagnostic values; never surface arbitrary provider strings.
+            self.finish_reason = (finish if isinstance(finish, str) and finish in FINISH_REASONS
+                                  else "unrecognized" if finish is not None else None)
+            if (self.finish_reason in LIMIT_FINISH_REASONS
+                    or self.usage.get("completion_tokens", 0) >= MAX_TOKENS):
+                raise IncompleteGeneration("Large 4 reached a token limit; no recommendation was decoded")
+            if self.finish_reason != "stop":
+                raise ValueError("Large 4 did not report a completed response")
+            content = choice["message"]["content"]
             if isinstance(content, list):
                 content = "".join(chunk["text"] for chunk in content if chunk.get("type") == "text")
             result = json.loads(content)
@@ -239,6 +257,10 @@ def main():
                 rec = recommend(proof["part_b_projection_synthetic"], context,
                                 evaluations=evaluations, min_quality_samples=10, decider=remote)
                 report["large4"] = {"status": "validated", "recommendation": rec}
+            except IncompleteGeneration:
+                report["large4"] = {"status": "incomplete_generation",
+                                    "detail": "Token limit reached; no recommendation was decoded"}
+                exit_code = 2
             except Exception as exc:
                 report["large4"] = {"status": "blocked_or_failed", "error_type": type(exc).__name__}
                 if isinstance(exc, ValueError) and str(exc).startswith(
@@ -252,12 +274,14 @@ def main():
                     mode="no_langfuse", attempts=remote.attempts if remote else 0,
                     max_tokens=MAX_TOKENS, model=remote.response_model if remote else None,
                     usage=remote.usage if remote else None,
+                    finish_reason=remote.finish_reason if remote else None,
                 )
                 if report["large4"]["status"] == "validated":
                     report["large4"]["label"] = "SYNTHETIC INPUT / REAL LARGE 4 INFERENCE"
             elif remote is not None:
                 report["large4"].update(attempts=remote.attempts, max_tokens=MAX_TOKENS,
-                                        model=remote.response_model, usage=remote.usage, trace_id=remote.trace_id)
+                                        model=remote.response_model, usage=remote.usage, trace_id=remote.trace_id,
+                                        finish_reason=remote.finish_reason)
                 try:
                     visible = remote.readback()
                 except Exception:
