@@ -1,0 +1,5 @@
+# Python 3.11 or 3.12. On Linux CPU install the appropriate CPU Torch wheel first.
+clickhouse-connect==1.14.0
+langfuse==5.3.0
+numpy==2.4.6
+git+https://github.com/mistralai/timestral.git@a534bdbd244d64f3d9d743f46c7bf6fc330ed4ff

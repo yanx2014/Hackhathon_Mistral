@@ -100,3 +100,7 @@ temp/
 # --- Frontend (if needed) ---
 node_modules/
 .next/
+
+# --- AgentWatch local forecast output ---
+forecast.local.json
+forecast.local.json.*
