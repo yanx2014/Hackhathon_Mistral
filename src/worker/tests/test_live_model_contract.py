@@ -16,10 +16,10 @@ def test_live_path_uses_native_mistral_structured_output(monkeypatch) -> None:
     captured = {}
 
     class FakeChat:
-        def parse(self, **kwargs):
+        def complete(self, **kwargs):
             captured.update(kwargs)
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(parsed=expected))],
+                choices=[SimpleNamespace(message=SimpleNamespace(content=expected.model_dump_json()))],
                 usage=SimpleNamespace(prompt_tokens=30, completion_tokens=12),
             )
 
@@ -44,6 +44,7 @@ def test_live_path_uses_native_mistral_structured_output(monkeypatch) -> None:
     )
     assert step == expected
     assert metrics.total_tokens == 42
-    assert captured["response_format"] is AgentStep
+    from mistralai.extra.utils.response_format import response_format_from_pydantic_model
+    assert captured["response_format"] == response_format_from_pydantic_model(AgentStep)
     assert captured["reasoning_effort"] == "low"
     assert captured["max_tokens"] == 1024

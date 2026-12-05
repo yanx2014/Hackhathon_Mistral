@@ -171,12 +171,12 @@ class PromptEval(_Model):
         return self.correct / self.tickets if self.tickets else 0.0
 
 
-def to_b_evaluations(evals: list[PromptEval]) -> dict:
+def to_b_evaluations(evals: list[PromptEval], *, min_samples: int | None = None) -> dict:
     """Part B's `evaluations` dict. Missing numbers are left out, never sent as 0."""
     out: dict = {}
     for e in evals:
         version = e.prompt_version.strip().lower()
-        if version in ("v1", "v2"):
+        if version in ("v1", "v2") and (min_samples is None or e.tickets >= min_samples):
             if e.tickets:
                 out[f"accuracy_{version}"] = e.accuracy
             if e.avg_cost_usd is not None:

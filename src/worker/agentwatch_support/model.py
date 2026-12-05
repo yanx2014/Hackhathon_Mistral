@@ -13,6 +13,7 @@ from decimal import Decimal
 import httpx
 import httpx2
 from pydantic import ValidationError
+from mistralai.extra.utils.response_format import pydantic_model_from_json, response_format_from_pydantic_model
 from mistralai.client.errors import NoResponseError, ResponseValidationError
 from mistralai.client.utils import BackoffStrategy, RetryConfig
 from typing import Any
@@ -75,6 +76,10 @@ def _provider_usage(response: Any) -> dict[str, int]:
             details[key] = value
     if "total" not in details and "input" in details and "output" in details:
         details["total"] = details["input"] + details["output"]
+    cached = _field(_field(usage, "prompt_tokens_details"), "cached_tokens")
+    if type(cached) is int and 0 < cached <= details.get("input", 0):
+        details["input"] -= cached
+        details["input_cached"] = cached
     return details
 
 
@@ -216,9 +221,13 @@ You are inside a bounded agent loop. Return one AgentStep only.
                     usage = _provider_usage(response)
                     cost_usd = _provider_cost_usd(response)
                     reported_model = _field(response, "model")
-                    if not response.choices or not response.choices[0].message or response.choices[0].message.parsed is None:
+                    # Read billed usage before decoding a possibly truncated structured answer.
+                    content = response.choices[0].message.content if response.choices and response.choices[0].message else None
+                    if isinstance(content, list):
+                        content = "".join(chunk.text for chunk in content if chunk.type == "text")
+                    if not content:
                         raise MissingStep("No structured decision")
-                    step = response_type.model_validate(response.choices[0].message.parsed)
+                    step = pydantic_model_from_json(json.loads(content), response_type)
                 except Exception as exc:
                     status = getattr(exc, "status_code", None)
                     if status is None:
@@ -237,7 +246,7 @@ You are inside a bounded agent loop. Return one AgentStep only.
                     metrics.fallback_used = attempt == retries or not recoverable
                     step = AgentStep(action="escalate", reason="Model decision unavailable.", requires_human=True)
                 # Count the actual usage even if structured output was unusable.
-                metrics.input_tokens += usage.get("input", 0)
+                metrics.input_tokens += usage.get("input", 0) + usage.get("input_cached", 0)
                 metrics.output_tokens += usage.get("output", 0)
                 metrics.total_tokens += usage.get("total", usage.get("input", 0) + usage.get("output", 0))
                 if generation is not None:
@@ -276,11 +285,11 @@ You are inside a bounded agent loop. Return one AgentStep only.
 
     @staticmethod
     def _request_structured_response(client, messages, attempt, response_type):
-        return client.chat.parse(
+        return client.chat.complete(
             model=SETTINGS.model, messages=messages, temperature=0,
             max_tokens=2048 if attempt else 1024, reasoning_effort="low",
             # One instrumented attempt must be one provider request, not SDK retries.
-            response_format=response_type,
+            response_format=response_format_from_pydantic_model(response_type),
             retries=RetryConfig("none", BackoffStrategy(0, 0, 1, 0), False),
             timeout_ms=60000,
         )

@@ -4,6 +4,12 @@ Forecast an AI support agent's running cost with **Timestral**. **Mistral Large 
 (KEEP / ROLLBACK_PROMPT / PAUSE), a **human approves** it, and we measure the result. Traces go to
 **Langfuse** and data and forecasts go to **ClickHouse**.
 
+## Hackathon submission
+
+[Run the demo and see the measured results](docs/submission-demo.md). On the prepared Mac the live dashboard runs at `http://127.0.0.1:8501`. Its worker costs come from real Mistral calls recorded in Langfuse and ClickHouse. V1 scored 10/10 on ten reference tickets. V2 scored 3/4 on the four attempted cases, with one incomplete cost.
+
+The recorded live history has 14 of the 20 priced minutes required for a forecast. The offline walkthrough runs real Timestral inference on synthetic input. A separate integration test exercises approval in the dashboard and verifies that the next worker turn reads V1 from the shared SQLite database.
+
 ## Run the dashboard (Part C)
 
 ```bash

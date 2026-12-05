@@ -26,7 +26,6 @@ from src.dashboard import backend, sample_data, ui  # noqa: E402
 from src.dashboard.ui import PLOT as COLORS, badge, esc, source_badge  # noqa: E402
 
 NA = "unavailable"
-WINDOW_MIN = 60
 ACTION_TEXT = {
     Action.KEEP: "Keep running as is",
     Action.ROLLBACK_PROMPT: "Roll back the prompt",
@@ -113,15 +112,16 @@ def provenance(fc) -> str:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
-def cached(name: str, scenario: str):
+def cached(name: str, scenario: str, *args):
     """Cache read-only blocks per scenario. Supervision state is never cached."""
-    return getattr(backend, name)()
+    return getattr(backend, name)(*args)
 
 
 # --------------------------------------------------------------------------- settings
 cfg = ui.settings()   # shared sidebar (src/dashboard/ui.py), rendered by the router
 live, budget, actor, auto = cfg.live, cfg.budget, cfg.actor, cfg.auto_refresh
 scenario_key = cfg.scenario_key
+worker_minutes = st.sidebar.selectbox("Worker metrics window (minutes)", (10, 30, 60)) if live else 60
 
 
 # --------------------------------------------------------------------------- status
@@ -194,7 +194,7 @@ def flow_state(wm, fc, sup, evals) -> tuple[set[int], int | None]:
 # --------------------------------------------------------------------------- dashboard
 @st.fragment(run_every=30 if auto else None)
 def dashboard():
-    wm_r = load("Worker metrics", cached, "get_worker_metrics", scenario_key)
+    wm_r = load("Worker metrics", cached, "get_worker_metrics", scenario_key, worker_minutes)
     hist_r = load("History", cached, "get_cost_history", scenario_key)
     fc_r = load("Forecast", cached, "get_latest_forecast", scenario_key)
     ev_r = load("Prompt evaluation", cached, "get_prompt_evals", scenario_key)
@@ -327,7 +327,7 @@ def spend_tab(wm, wm_r, df, hist_r, decisions):
                          "worker calls have no provider cost.")
         else:
             cost_help = f"All {wm.request_count} worker calls priced."
-        st.markdown(f"##### Worker, last {WINDOW_MIN} min")
+        st.markdown(f"##### Worker, last {worker_minutes} min")
         k = st.columns(6)
         k[0].metric("Worker requests", num(wm.request_count))
         k[1].metric("Worker cost", usd(wm.cost_usd, 4), help=cost_help)

@@ -11,6 +11,8 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from src.common.contracts import to_b_evaluations
+from src.common.measured_evidence import MeasuredEvidence
 from src.forecasting.agentwatch_connections import open_clickhouse, open_langfuse
 from src.forecasting.forecast_adapter import load_part_b_forecast
 from src.forecasting.ingest import get_minute_series, sync_observations
@@ -78,6 +80,7 @@ def ticket():
             "source": "live_provider_test_ticket", "trace_id": state.get("trace_id"),
             "started_utc": started, "finished_utc": utcnow().isoformat(),
             "worker_prompt": state.get("prompt_version"), "model_calls": state.get("model_calls"),
+            "provider_attempts": state.get("structured_output_attempts"),
             "max_model_calls": SETTINGS.max_model_calls, "worker_status": state.get("status"),
             "fallback_used": bool(state.get("fallback_used"))}
 
@@ -100,7 +103,9 @@ def verify_ticket(ch, lf, receipt):
               and expected is not None and row["prompt_version"] == expected
               and row["input_tokens"] is not None and row["output_tokens"] is not None
               and row["cost_usd"] is not None]
-    return {"status": "worker_cost_verified" if rows and len(priced) == len(rows)
+    attempts = receipt.get("provider_attempts", receipt.get("model_calls"))
+    complete = attempts is None or (type(attempts) is int and len(rows) == attempts)
+    return {"status": "worker_cost_verified" if rows and complete and len(priced) == len(rows)
             and any(row["cost_usd"] > 0 for row in priced) else "worker_cost_unavailable",
             "trace_id": trace_id, "sync": sync, "observations": rows}
 
@@ -187,17 +192,10 @@ def register_live(ch, c, forecast_id, budget, floor, evidence=None, min_samples=
     count = 0
     accuracy = None
     if evidence is not None:
-        if evidence.get("source") != "measured_worker_evaluation":
-            raise ValueError("Evaluation evidence must be explicitly measured, not fixture data")
-        for version in ("V1", "V2"):
-            row = evidence["versions"][version]
-            if type(row["sample_size"]) is not int or row["sample_size"] < 1:
-                raise ValueError("Invalid measured sample size")
-            suffix = version.lower()
-            comparative[f"accuracy_{suffix}"] = row["accuracy"]
-            comparative[f"avg_cost_{suffix}"] = row["avg_cost_usd"]
-            if version == active:
-                accuracy, count = row["accuracy"], row["sample_size"]
+        evaluations = MeasuredEvidence.model_validate(evidence).prompt_evals()
+        comparative = to_b_evaluations(evaluations, min_samples=min_samples)
+        current = next(row for row in evaluations if row.prompt_version == active)
+        accuracy, count = current.accuracy, current.tickets
     context = {"agent_id": AGENT, "active_prompt_version": active,
                "budget_usd_next_10_min": budget, "recent_actual_cost_usd_per_min": None,
                "quality_accuracy": accuracy, "quality_sample_size": count, "quality_minimum": floor}
@@ -234,6 +232,8 @@ def main():
     gate.add_argument("--approve", action="store_true")
     gate.add_argument("--reject", action="store_true")
     a = parser.parse_args()
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).with_name(".env"))
     logging.disable(logging.CRITICAL)
     try:
         if a.action == "ticket":
@@ -252,7 +252,8 @@ def main():
                 elif a.action == "ready":
                     out = readiness(ch)
                 else:
-                    evidence = json.loads(a.measured_evidence.read_text()) if a.measured_evidence else None
+                    evidence_path = a.measured_evidence or os.getenv("AGENTWATCH_MEASURED_EVIDENCE")
+                    evidence = json.loads(Path(evidence_path).read_text()) if evidence_path else None
                     out = register_live(ch, controls(), a.forecast_id, a.budget, a.quality_minimum,
                                         evidence, a.min_quality_samples)
             finally:

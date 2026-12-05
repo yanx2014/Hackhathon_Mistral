@@ -28,6 +28,7 @@ from src.common.contracts import (
     AGENT_ID, HORIZON, Approval, Backtest, Forecast, HistoryPoint, PromptEval, Recommendation,
     SupervisionState, WorkerMetrics, to_b_evaluations,
 )
+from src.common.measured_evidence import MeasuredEvidence
 from src.dashboard import sample_data
 
 T = TypeVar("T")
@@ -315,6 +316,10 @@ def get_prompt_evals() -> Result[list[PromptEval]]:
     if not is_live():
         return Result(sample_data.prompt_evals(), SAMPLE,
                       "Part D evaluation not connected" if sample_data.scenario() == "current" else "")
+    evidence = os.getenv("AGENTWATCH_MEASURED_EVIDENCE")
+    if evidence:
+        measured = MeasuredEvidence.model_validate_json(Path(evidence).read_bytes())
+        return Result(measured.prompt_evals(), LIVE)
     fn = _resolve("evaluate", "get_prompt_evals")
     if fn is None:
         return Result([], LIVE, "Part D evaluation (src/worker/evaluate.py) not connected yet")
@@ -475,7 +480,7 @@ def request_recommendation(spend_usd: float, forecast: Forecast, budget_usd: flo
         # Only the existing SAMPLE simulation uses a synthetic current cutoff.
         forecast_b["cutoff_timestamp"] = _utcnow().isoformat()
         kwargs["decider"] = sample_data.sample_decider
-    rec = recommend(forecast_b, decision_context, evaluations=to_b_evaluations(evals), **kwargs)
+    rec = recommend(forecast_b, decision_context, evaluations=to_b_evaluations(evals, min_samples=min_samples), **kwargs)
     c.register(rec)
     return Recommendation.model_validate(rec)
 

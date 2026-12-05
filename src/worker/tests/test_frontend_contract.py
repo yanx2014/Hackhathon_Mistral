@@ -49,11 +49,11 @@ def test_outbound_prompt_budget_and_version(monkeypatch):
     monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
     calls = []
     step = AgentStep(action="lookup_policy", policy_id="sales_enterprise", reason="Find exact evidence")
-    def parse(**kw):
+    def complete(**kw):
         calls.append(kw["messages"])
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=step))],
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=step.model_dump_json()))],
                                usage=SimpleNamespace(prompt_tokens=5, completion_tokens=7))
-    monkeypatch.setattr("mistralai.client.Mistral", lambda **kw: SimpleNamespace(chat=SimpleNamespace(parse=parse)))
+    monkeypatch.setattr("mistralai.client.Mistral", lambda **kw: SimpleNamespace(chat=SimpleNamespace(complete=complete)))
     model = SupportModel(CustomerSupportSkill.load())
     state = dict(ticket_id="demo", ticket_text="Which team handles it?", mode="live",
                  verified_facts={"last_citations": ["sales_enterprise"]}, conversation_summary="Earlier facts.",

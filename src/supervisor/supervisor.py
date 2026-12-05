@@ -5,6 +5,7 @@ import math
 import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from typing import Literal, TypedDict
 from uuid import uuid4
 
 from .prompts import SYSTEM_PROMPT
@@ -136,12 +137,14 @@ def build_context(forecast, decision_context, evaluations=None, *, telemetry=Non
     )
 
     budget_at_risk = predicted_total > budget
+    accuracy_v1, accuracy_v2 = evidence["accuracy_v1"], evidence["accuracy_v2"]
+    cost_v1, cost_v2 = evidence["avg_cost_v1"], evidence["avg_cost_v2"]
     rollback_allowed = (
         budget_at_risk and prompt == "V2" and quality_sufficient
         and latency_limit is None  # Comparative V1 latency is unavailable.
-        and all(value is not None for value in evidence.values())
-        and evidence["accuracy_v1"] >= max(quality_minimum, current_accuracy, evidence["accuracy_v2"])
-        and evidence["avg_cost_v1"] < evidence["avg_cost_v2"]
+        and current_accuracy is not None and accuracy_v1 is not None and accuracy_v2 is not None
+        and accuracy_v1 >= max(quality_minimum, current_accuracy, accuracy_v2)
+        and cost_v1 is not None and cost_v2 is not None and cost_v1 < cost_v2
     )
     return {
         "forecast": {**forecast, "predicted_values": values},
@@ -174,12 +177,25 @@ def validate_decision(decision, context):
     return decision
 
 
+class _ChatOptions(TypedDict, total=False):
+    reasoning_effort: Literal["low"]
+
+
 def call_mistral(context):
     from dotenv import load_dotenv
-    from mistralai import Mistral
-    from langfuse import get_client
     load_dotenv()
     model = os.getenv("MISTRAL_MODEL", "mistral-large-4")
+    options: _ChatOptions = {}
+    try:
+        from mistralai.client import Mistral
+        if model.startswith("mistral-large-4"):
+            options["reasoning_effort"] = "low"
+    except ImportError:  # Older SDKs expose the client at package level.
+        from importlib import import_module
+        Mistral = getattr(import_module("mistralai"), "Mistral", None)
+        if Mistral is None:
+            raise
+    from langfuse import get_client
     client = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
     lf = get_client()
     messages = [
@@ -197,7 +213,7 @@ def call_mistral(context):
             },
         ) as generation:
             response = client.chat.complete(
-                model=model, messages=messages, response_format={"type": "json_object"},
+                model=model, messages=messages, max_tokens=2048, response_format={"type": "json_object"}, **options,
             )
             content = response.choices[0].message.content
             if isinstance(content, list):

@@ -30,15 +30,16 @@ def test_worker_generation_keeps_real_usage_and_role(
 
     class FakeMistral:
         def __init__(self, *, api_key):
-            self.chat = SimpleNamespace(parse=self.parse)
+            self.chat = SimpleNamespace(complete=self.complete)
 
         @staticmethod
-        def parse(**req):
+        def complete(**req):
             requests.append(req)
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(parsed=expected if parsed else None))],
+                choices=[SimpleNamespace(message=SimpleNamespace(content=expected.model_dump_json() if parsed else "{broken"))],
                 model="mistral-large-4-0",
                 usage=SimpleNamespace(prompt_tokens=30, completion_tokens=12,
+                                      prompt_tokens_details={"cached_tokens": 10},
                                       total_tokens=47, total_cost_usd=supplied_cost),
             )
 
@@ -60,7 +61,7 @@ def test_worker_generation_keeps_real_usage_and_role(
     assert starts[0]["metadata"]["agent_role"] == updates[0]["metadata"]["agent_role"] == "worker"
     assert starts[0]["metadata"]["prompt_version"] == updates[0]["metadata"]["prompt_version"] == label
     assert all(updates[0]["metadata"][key] == value for key, value in starts[0]["metadata"].items())
-    assert updates[0]["usage_details"] == {"input": 30, "output": 12, "total": 47}
+    assert updates[0]["usage_details"] == {"input": 20, "input_cached": 10, "output": 12, "total": 47}
     assert (metrics.input_tokens, metrics.output_tokens, metrics.total_tokens) == (30, 12, 47)
     assert ("cost_details" not in updates[0] if expected_cost is None else
             updates[0]["cost_details"] == {"total": expected_cost})
