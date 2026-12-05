@@ -1,0 +1,460 @@
+{
+  "label": "SYNTHETIC",
+  "unit": "USD/min",
+  "history": [
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:28:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.0008
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:29:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00084
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:30:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00088
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:31:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00092
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:32:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00096
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:33:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.001
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:34:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.0008
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:35:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00084
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:36:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": null
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:37:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00092
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:38:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00096
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:39:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.001
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:40:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.0008
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:41:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00084
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:42:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00088
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:43:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00092
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:44:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00096
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:45:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.001
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:46:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.0008
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:47:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00084
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:48:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00088
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:49:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00092
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:50:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00096
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:51:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.001
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:52:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.0008
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:53:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00084
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:54:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00088
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:55:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00092
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:56:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.00096
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:57:00+00:00",
+      "prompt_version": "V1",
+      "cost_usd_per_min": 0.001
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:58:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T12:59:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004175
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:00:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00435
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:01:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004525
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:02:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.0047
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:03:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004875
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:04:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00415
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:05:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004325
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:06:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.0045
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:07:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004675
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:08:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00485
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:09:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": null
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:10:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.0043
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:11:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004475
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:12:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00465
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:13:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004825
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:14:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.005
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:15:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.005175
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:16:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00445
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:17:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004625
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:18:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.0048
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:19:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004975
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:20:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00515
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:21:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.005325
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:22:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.0046
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:23:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.004775
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:24:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.00495
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:25:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.005125
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:26:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.0053
+    },
+    {
+      "label": "SYNTHETIC",
+      "minute_utc": "2026-12-05T13:27:00+00:00",
+      "prompt_version": "V2",
+      "cost_usd_per_min": 0.005475
+    }
+  ],
+  "forecast": {
+    "forecast_id": "e81c27391619715785be3887d839761de47b7894145106d200db1f61e98eaa5d",
+    "cutoff_utc": "2026-12-05T13:28:00Z",
+    "metric": "worker_cost_usd_per_minute",
+    "unit": "USD/min",
+    "future_timestamps_utc": [
+      "2026-12-05T13:28:00Z",
+      "2026-12-05T13:29:00Z",
+      "2026-12-05T13:30:00Z",
+      "2026-12-05T13:31:00Z",
+      "2026-12-05T13:32:00Z",
+      "2026-12-05T13:33:00Z",
+      "2026-12-05T13:34:00Z",
+      "2026-12-05T13:35:00Z",
+      "2026-12-05T13:36:00Z",
+      "2026-12-05T13:37:00Z"
+    ],
+    "quantiles": {
+      "p10": [
+        0.00464234035462141,
+        0.004367519170045853,
+        0.004156847950071096,
+        0.004081889986991882,
+        0.003976658917963505,
+        0.0037936633452773094,
+        0.003465463174507022,
+        0.003301351796835661,
+        0.0031513897702097893,
+        0.0030303513631224632
+      ],
+      "p50": [
+        0.005268707871437073,
+        0.005244937725365162,
+        0.005243849009275436,
+        0.0052855475805699825,
+        0.005327059421688318,
+        0.005309863947331905,
+        0.005209103226661682,
+        0.005206981673836708,
+        0.005205424502491951,
+        0.005235838238149881
+      ],
+      "p90": [
+        0.0058172838762402534,
+        0.0059998659417033195,
+        0.006130484864115715,
+        0.0062506431713700294,
+        0.0063696252182126045,
+        0.006442063022404909,
+        0.006447870284318924,
+        0.006525589153170586,
+        0.006605260074138641,
+        0.006725188344717026
+      ]
+    },
+    "model_name": "mistralai/Timestral-5M",
+    "model_revision": "73cd6c88ad5ea05c6da29c31bc76a822c89f4cb9",
+    "created_at_utc": "2026-12-05T13:28:30.026817Z",
+    "input_window": {
+      "start_utc": "2026-12-05T12:28:00Z",
+      "end_exclusive_utc": "2026-12-05T13:28:00Z",
+      "minutes": 60,
+      "observed_minutes": 58,
+      "missing_minutes": 2,
+      "baseline": {
+        "name": "last_five_minute_average",
+        "value": 0.005125,
+        "n": 5
+      }
+    },
+    "source": "fixture"
+  },
+  "part_b_projection_synthetic": {
+    "forecast_id": "e81c27391619715785be3887d839761de47b7894145106d200db1f61e98eaa5d",
+    "agent_id": "support-agent",
+    "metric": "cost",
+    "unit": "USD/min",
+    "cutoff_timestamp": "2026-12-05T13:28:00Z",
+    "interval_seconds": 60,
+    "horizon": 10,
+    "predicted_values": [
+      0.005268707871437073,
+      0.005244937725365162,
+      0.005243849009275436,
+      0.0052855475805699825,
+      0.005327059421688318,
+      0.005309863947331905,
+      0.005209103226661682,
+      0.005206981673836708,
+      0.005205424502491951,
+      0.005235838238149881
+    ],
+    "predicted_total": 0.0525373131968081
+  }
+}
