@@ -24,6 +24,7 @@ from src.common.contracts import (
 SCENARIOS = ("current", "demo")
 _scenario = os.getenv("AGENTWATCH_SAMPLE_SCENARIO", "current")
 LANGFUSE_URL = "https://cloud.langfuse.com"
+DEMO_MIN_QUALITY_SAMPLES = 10  # demo-only threshold (B leaves it unset until the team agrees)
 UNPRICED_MINUTES: set[int] = set()  # demo: all priced; "current" shows the unavailable case
 
 
@@ -164,14 +165,15 @@ def prompt_evals() -> list[PromptEval]:
 
 def sample_decider(ctx: dict) -> dict:
     """Stands in for the Mistral call in SAMPLE mode only. Runs through B's validation."""
-    if not ctx["budget_at_risk"]:
-        return {"action": "KEEP", "reason": "SAMPLE decision (no Mistral call): budget not at risk."}
     if ctx["rollback_allowed"]:
         return {"action": "ROLLBACK_PROMPT",
-                "reason": "SAMPLE decision (no Mistral call): projected spend exceeds the budget; "
-                          "v1 matched v2 accuracy on the same tickets at a lower average cost."}
-    return {"action": "PAUSE", "reason": "SAMPLE decision (no Mistral call): budget at risk and "
-                                         "rollback is not supported by evidence."}
+                "reason": "SAMPLE decision (no Mistral call): the P50 forecast for the next 10 minutes "
+                          "exceeds the budget; V1 matched V2 accuracy on the same tickets at a lower "
+                          "average cost."}
+    if ctx["budget_at_risk"] or ctx["quality_below_minimum"] or ctx["latency_at_risk"]:
+        return {"action": "PAUSE", "reason": "SAMPLE decision (no Mistral call): at risk and rollback "
+                                             "is not supported by the evidence."}
+    return {"action": "KEEP", "reason": "SAMPLE decision (no Mistral call): forecast within budget."}
 
 
 def recent_traces() -> list[dict]:

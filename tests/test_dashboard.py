@@ -59,9 +59,10 @@ class ContractTests(unittest.TestCase):
 
     def test_budget_check_unavailable_without_spend(self):
         fc = Forecast.model_validate(FIXTURE)
-        self.assertIsNone(budget_check(1.0, None, fc).at_risk)
-        self.assertIsNone(budget_check(1.0, 0.5, None).at_risk)
-        self.assertTrue(budget_check(0.01, 0.5, fc).at_risk)
+        self.assertIsNone(budget_check(1.0, None).at_risk, "no forecast -> unavailable")
+        self.assertFalse(budget_check(1.0, fc, None).at_risk, "spend is context only")
+        self.assertTrue(budget_check(0.01, fc).at_risk)
+        self.assertEqual(budget_check(0.01, fc).forecast_p50_usd, fc.total_p50)
 
     def test_b_evaluations_omit_missing_numbers(self):
         out = to_b_evaluations([
@@ -143,11 +144,11 @@ class SupervisionTests(unittest.TestCase):
         sample_data.set_scenario("current")
         self.p.stop()
 
-    def _ask(self, budget=0.3):
-        wm = backend.get_worker_metrics().value
+    def _ask(self, budget=0.10):
         fc = backend.get_latest_forecast().value
-        self.assertEqual(backend.recommendation_blockers(wm.cost_usd, fc, budget), [])
-        return backend.request_recommendation(wm.cost_usd, fc, budget,
+        self.assertGreater(fc.total_p50, budget, "sample forecast should be over this budget")
+        self.assertEqual(backend.recommendation_blockers(fc, budget), [])
+        return backend.request_recommendation(fc, budget, backend.get_cost_history().value,
                                               backend.get_prompt_evals().value)
 
     def test_ask_approve_once(self):
@@ -158,7 +159,7 @@ class SupervisionTests(unittest.TestCase):
         self.assertEqual(backend.decide(rec.recommendation_id, True, "tester"), "EXECUTED")
         self.assertEqual(backend.decide(rec.recommendation_id, True, "tester"), "EXECUTED")
         sup = backend.get_supervision().value
-        self.assertEqual(sup.active_prompt, "v1")
+        self.assertEqual(sup.active_prompt, "V1")
         self.assertIsNone(sup.pending)
         self.assertEqual([d.execution_result for d in sup.decisions], ["EXECUTED"])
         self.assertEqual(backend.controls().get_worker("support-agent")["revision"], 1)
@@ -166,15 +167,15 @@ class SupervisionTests(unittest.TestCase):
     def test_reject_changes_nothing(self):
         rec = self._ask()
         self.assertEqual(backend.decide(rec.recommendation_id, False, "tester"), "REJECTED")
-        self.assertEqual(backend.get_supervision().value.active_prompt, "v2")
+        self.assertEqual(backend.get_supervision().value.active_prompt, "V2")
 
     def test_current_scenario_blocks_supervisor(self):
         sample_data.set_scenario("current")
         wm = backend.get_worker_metrics().value
         self.assertIsNone(wm.cost_usd)
         self.assertGreater(wm.unattributed_count, 0)
-        blockers = backend.recommendation_blockers(wm.cost_usd, backend.get_latest_forecast().value, 1)
-        self.assertTrue(any("unavailable" in b for b in blockers))
+        blockers = backend.recommendation_blockers(backend.get_latest_forecast().value, 1)
+        self.assertIn("no forecast available", blockers)
 
 
 class AppSmokeTest(unittest.TestCase):
@@ -210,12 +211,12 @@ class AppSmokeTest(unittest.TestCase):
 
     def test_demo_scenario_ask_and_approve(self):
         at = self._run("demo")
-        at.sidebar.number_input[0].set_value(0.30).run()
+        at.sidebar.number_input[0].set_value(0.10).run()
         next(b for b in at.button if b.label.startswith("🧠")).click().run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
         next(b for b in at.button if b.label.startswith("✅")).click().run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
-        self.assertEqual({m.label: m.value for m in at.metric}["Active prompt"], "v1")
+        self.assertEqual({m.label: m.value for m in at.metric}["Active prompt"], "V1")
         self.assertFalse([b for b in at.button if b.label.startswith("✅")], "no approve after decision")
 
 

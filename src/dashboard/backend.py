@@ -373,17 +373,14 @@ def get_supervision() -> Result[Optional[SupervisionState]]:
                   "" if is_live() else "Part B controls on a sample state DB")
 
 
-def recommendation_blockers(spend_usd: Optional[float], forecast: Optional[Forecast],
-                            budget_usd: float) -> list[str]:
+def recommendation_blockers(forecast: Optional[Forecast], budget_usd_next_10_min: float) -> list[str]:
     """Why the supervisor can't be asked right now (empty list = ready)."""
     why = []
     if _resolve("supervisor", "recommend") is None:
         why.append("Part B supervisor not found")
-    if spend_usd is None:
-        why.append("worker spend is unavailable (no priced worker calls)")
     if forecast is None:
         why.append("no forecast available")
-    if budget_usd <= 0:
+    if budget_usd_next_10_min <= 0:
         why.append("budget must be positive")
     if is_live():
         if forecast is not None and forecast.source != "langfuse":
@@ -393,8 +390,33 @@ def recommendation_blockers(spend_usd: Optional[float], forecast: Optional[Forec
     return why
 
 
-def request_recommendation(spend_usd: float, forecast: Forecast, budget_usd: float,
-                           evals: list[PromptEval]) -> Recommendation:
+def _min_quality_samples() -> Optional[int]:
+    """B leaves rollback disabled until the team agrees a sample threshold.
+    Live: AGENTWATCH_MIN_QUALITY_SAMPLES (unset = None). SAMPLE: demo-only threshold."""
+    raw = os.getenv("AGENTWATCH_MIN_QUALITY_SAMPLES")
+    if raw:
+        return int(raw)
+    return None if is_live() else sample_data.DEMO_MIN_QUALITY_SAMPLES
+
+
+def decision_context(active_prompt: str, budget_usd_next_10_min: float,
+                     history: list[HistoryPoint], evals: list[PromptEval]) -> dict:
+    """Part B's seven-field decision context. Unknown numbers stay None."""
+    known = [p.cost_usd for p in history if p.cost_usd is not None][-5:]
+    active = next((e for e in evals if e.prompt_version.upper() == active_prompt.upper()), None)
+    return {
+        "agent_id": AGENT_ID,
+        "active_prompt_version": active_prompt.upper(),
+        "budget_usd_next_10_min": budget_usd_next_10_min,
+        "recent_actual_cost_usd_per_min": sum(known) / len(known) if known else None,
+        "quality_accuracy": active.accuracy if active and active.tickets else None,
+        "quality_sample_size": active.tickets if active else 0,
+        "quality_minimum": float(os.getenv("AGENTWATCH_QUALITY_MINIMUM", "0.9")),
+    }
+
+
+def request_recommendation(forecast: Forecast, budget_usd_next_10_min: float,
+                           history: list[HistoryPoint], evals: list[PromptEval]) -> Recommendation:
     """Ask B's supervisor (Mistral Large 4 when live) and register the result as PENDING."""
     recommend = _resolve("supervisor", "recommend")
     c = controls()
@@ -409,7 +431,8 @@ def request_recommendation(spend_usd: float, forecast: Forecast, budget_usd: flo
         # Sample forecasts are made "now" so B's 120 s freshness check passes.
         forecast_b["cutoff_timestamp"] = _utcnow().isoformat()
         kwargs = {"decider": sample_data.sample_decider}
-    rec = recommend(forecast_b, spend_usd, budget_usd, current, to_b_evaluations(evals), **kwargs)
+    rec = recommend(forecast_b, decision_context(current, budget_usd_next_10_min, history, evals),
+                    to_b_evaluations(evals), min_quality_samples=_min_quality_samples(), **kwargs)
     c.register(rec)
     return Recommendation.model_validate(rec)
 

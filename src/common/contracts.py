@@ -175,11 +175,12 @@ def to_b_evaluations(evals: list[PromptEval]) -> dict:
     """Part B's `evaluations` dict. Missing numbers are left out, never sent as 0."""
     out: dict = {}
     for e in evals:
-        if e.prompt_version in ("v1", "v2"):
+        v = e.prompt_version.lower()
+        if v in ("v1", "v2"):
             if e.tickets:
-                out[f"accuracy_{e.prompt_version}"] = e.accuracy
+                out[f"accuracy_{v}"] = e.accuracy
             if e.avg_cost_usd is not None:
-                out[f"avg_cost_{e.prompt_version}"] = e.avg_cost_usd
+                out[f"avg_cost_{v}"] = e.avg_cost_usd
     return out
 
 
@@ -191,13 +192,13 @@ class Recommendation(_Model):
     agent_id: str
     created_at: datetime
     cutoff_timestamp: datetime
-    current_prompt: str
+    current_prompt: str                   # "V1" | "V2"
     target_prompt: Optional[str] = None
     status: str                           # PENDING | EXECUTED | REJECTED
     action: Action
     reason: str
-    projected_cost_usd: Optional[float] = None
-    budget_usd: Optional[float] = None
+    predicted_total: Optional[float] = None          # sum of the ten P50 values (USD)
+    budget_usd_next_10_min: Optional[float] = None
     trace_url: Optional[str] = None
 
 
@@ -212,36 +213,33 @@ class Approval(_Model):
 
 
 class BudgetCheck(_Model):
-    """Recorded worker spend + next-10-minute forecast vs the operator's budget.
-    at_risk is None when it can't be computed (spend or forecast unavailable)."""
-    budget_usd: float
-    spend_usd: Optional[float] = None
+    """Part B's rule: the forecast P50 total for the next 10 minutes vs the operator's
+    budget for that window. at_risk is None when no forecast is available.
+    Recorded spend is context only (it may be unavailable)."""
+    budget_usd_next_10_min: float
     forecast_p50_usd: Optional[float] = None
     forecast_p90_usd: Optional[float] = None
-    use_p90: bool = True
-    projected_usd: Optional[float] = None
-    at_risk: Optional[bool] = None
+    spend_usd: Optional[float] = None
+    at_risk: Optional[bool] = None        # P50 total > budget (what the supervisor uses)
+    p90_at_risk: Optional[bool] = None    # conservative view, shown next to it
     reason: str = ""
 
 
-def budget_check(budget_usd: float, spend_usd: Optional[float], forecast: Optional[Forecast],
-                 *, use_p90: bool = True) -> BudgetCheck:
-    p50 = forecast.total_p50 if forecast else None
-    p90 = forecast.total_p90 if forecast else None
-    base = dict(budget_usd=budget_usd, spend_usd=spend_usd, forecast_p50_usd=p50,
-                forecast_p90_usd=p90, use_p90=use_p90)
-    if spend_usd is None:
-        return BudgetCheck(**base, reason="unavailable: no priced worker spend yet")
+def budget_check(budget_usd_next_10_min: float, forecast: Optional[Forecast],
+                 spend_usd: Optional[float] = None) -> BudgetCheck:
+    base = dict(budget_usd_next_10_min=budget_usd_next_10_min, spend_usd=spend_usd)
     if forecast is None:
         return BudgetCheck(**base, reason="unavailable: no forecast yet")
-    projected = spend_usd + (p90 if use_p90 else p50)
-    return BudgetCheck(**base, projected_usd=projected, at_risk=projected > budget_usd,
+    p50, p90 = forecast.total_p50, forecast.total_p90
+    return BudgetCheck(**base, forecast_p50_usd=p50, forecast_p90_usd=p90,
+                       at_risk=p50 > budget_usd_next_10_min,
+                       p90_at_risk=p90 > budget_usd_next_10_min,
                        reason="conditional on the workload continuing unchanged")
 
 
 class SupervisionState(_Model):
     agent_id: str = AGENT_ID
-    active_prompt: Optional[str] = None   # v1 | v2
+    active_prompt: Optional[str] = None   # V1 | V2
     paused: bool = False
     pending: Optional[Recommendation] = None
     latest: Optional[Recommendation] = None   # most recent recommendation (any status)
