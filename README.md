@@ -80,3 +80,10 @@ The chat answers questions about the dashboard data: spend, history, forecast, b
 - It needs `MISTRAL_API_KEY` in `.env`. The model is set by `MISTRAL_MODEL` (default `mistral-large-4`).
 - Turns are traced in Langfuse, tagged `agent_role=supervisor` and `component=assistant-chat`. That keeps them out of worker spend. Any other role would be ingested as `unknown`, which makes worker minutes unavailable.
 - Slash commands: `/help`, `/new`, `/data`.
+- **Conversations** (Claude-app style, in the sidebar): **New conversation** starts a fresh chat;
+  past conversations are listed under Today / Yesterday / Previous 7 days / Older. Click one to reopen
+  and continue it; its **⋯** menu renames or deletes it (with a confirm).
+- Conversations are stored locally in `agentwatch_chats.db` (repo root, gitignored; override with
+  `AGENTWATCH_CHAT_DB`). They're only created once the first question is sent, and slash-command
+  notes aren't stored. The store is for the single trusted operator running the app: there is no
+  per-user ownership, so a hosted multi-user setup would need auth in front of it.

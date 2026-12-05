@@ -32,5 +32,5 @@ page = st.navigation([
 ], position="top")   # big tabs in the header (styled in ui.BASE_CSS)
 st.session_state["aw_dashboard_page"] = dashboard_page   # for links from other pages
 ui.inject_css()
-ui.sidebar()
+ui.sidebar(compact=page.title == "Assistant")
 page.run()

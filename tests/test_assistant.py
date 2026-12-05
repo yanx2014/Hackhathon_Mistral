@@ -1,7 +1,9 @@
 """Part C: Assistant chat (tools, streaming loop, tracing tags, page) — offline."""
 import contextlib
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -11,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.dashboard import assistant, backend, sample_data  # noqa: E402
+from src.dashboard.chat_store import ChatStore  # noqa: E402
 
 
 def _event(content=None, tool_calls=None, usage=None):
@@ -143,6 +146,76 @@ class AssistantPageTest(Offline):
         except ImportError:
             self.skipTest("streamlit not installed")
         self.AppTest = AppTest
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.tmp.name, "chats.db")
+        self.env = mock.patch.dict("os.environ", {"AGENTWATCH_CHAT_DB": self.db})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+        super().tearDown()
+
+    def _live_chat(self, fake=None):
+        """Context: assistant available, fake Mistral, no tracing."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(assistant, "unavailable_reason", return_value=None))
+        stack.enter_context(mock.patch.object(assistant, "make_client",
+                                              side_effect=lambda: fake or FakeMistral()))
+        stack.enter_context(mock.patch.object(assistant, "make_langfuse", return_value=None))
+        return stack
+
+    def _open_buttons(self, at):
+        return [b for b in at.button if (b.key or "").startswith("open-")]
+
+    def test_question_is_stored_and_listed(self):
+        with self._live_chat():
+            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            self.assertIn("No conversations yet", "".join(m.value for m in at.markdown))
+            at.chat_input[0].set_value("What's the worker spend?").run()
+            self.assertFalse(at.exception, [e.value for e in at.exception])
+        convs = ChatStore(self.db).list()
+        self.assertEqual([c["title"] for c in convs], ["What's the worker spend?"])
+        self.assertEqual([m["role"] for m in ChatStore(self.db).messages(convs[0]["id"])],
+                         ["user", "assistant"])
+        self.assertEqual([b.label for b in self._open_buttons(at)], ["What's the worker spend?"])
+
+    def test_new_conversation_then_reopen_old_one(self):
+        with self._live_chat():
+            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at.chat_input[0].set_value("first question").run()
+            at.button(key="big-newchat").click().run()
+            self.assertEqual(at.session_state["aw_chat"], [])
+            at.chat_input[0].set_value("second question").run()
+            self.assertEqual([b.label for b in self._open_buttons(at)],
+                             ["second question", "first question"])
+            next(b for b in self._open_buttons(at) if b.label == "first question").click().run()
+            self.assertFalse(at.exception, [e.value for e in at.exception])
+            self.assertEqual(at.session_state["aw_chat"][0]["content"], "first question")
+            # a follow-up goes into the reopened conversation, not a new one
+            at.chat_input[0].set_value("follow-up").run()
+        convs = {c["title"]: c["id"] for c in ChatStore(self.db).list()}
+        self.assertEqual(len(convs), 2)
+        self.assertEqual(len(ChatStore(self.db).messages(convs["first question"])), 4)
+
+    def test_slash_commands_are_not_stored(self):
+        with self._live_chat():
+            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at.chat_input[0].set_value("/help").run()
+        self.assertEqual(ChatStore(self.db).list(), [])
+
+    def test_delete_removes_conversation(self):
+        store = ChatStore(self.db)
+        cid = store.create("delete me")
+        store.append(cid, {"role": "user", "content": "delete me"})
+        with self._live_chat():
+            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at.button(key=f"open-{cid}").click().run()
+            at.button(key=f"delete-{cid}").click().run()
+            at.button(key=f"delete-confirm-{cid}").click().run()
+            self.assertFalse(at.exception, [e.value for e in at.exception])
+            self.assertEqual(at.session_state["aw_chat"], [], "deleting the open chat starts a new one")
+        self.assertEqual(ChatStore(self.db).list(), [])
 
     def test_disabled_without_key(self):
         with mock.patch.object(assistant, "unavailable_reason", return_value="MISTRAL_API_KEY is not set"):

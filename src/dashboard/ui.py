@@ -165,6 +165,36 @@ BASE_CSS = f"""
   [data-testid="stMetricValue"] {{ font-family: var(--aw-pixel); font-size: 1.5rem; }}
   [data-testid="stMetricLabel"] p {{ font-size: .78rem; color:#475569; }}
 
+  /* ---------- conversations (Assistant sidebar, Claude-app style) */
+  .aw-conv-group {{ margin: .9rem 0 .2rem !important; }}
+  .aw-conv-empty {{ font-size: .8rem; color: #64748B; padding: .5rem 0; }}
+  [class*="st-key-conv-"], [class*="st-key-convactive-"] {{ margin-bottom: -.55rem; align-items: center;
+      flex-wrap: nowrap !important; }}
+  [class*="st-key-open-"] {{ min-width: 0; flex: 1 1 auto !important; }}
+  [class*="st-key-conv-"] > div:has([data-testid="stPopover"]),
+  [class*="st-key-convactive-"] > div:has([data-testid="stPopover"]) {{ flex: 0 0 auto !important;
+      width: auto !important; }}
+  .aw-conv-title {{ font-family: var(--aw-pixel); font-size: 1.05rem; color: var(--aw-sky-deep);
+      margin: .1rem 0 .3rem; }}
+  [class*="st-key-open-"] button {{ justify-content: flex-start; text-align: left; min-height: 2.2rem;
+      padding: .15rem .55rem; background: transparent; box-shadow: none !important;
+      border: 2px solid transparent !important; }}
+  [class*="st-key-open-"] button > div {{ min-width: 0; overflow: hidden; }}
+  [class*="st-key-open-"] button p {{ font-family: system-ui, sans-serif !important; font-size: .85rem;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  [class*="st-key-conv-"] [class*="st-key-open-"] button:hover {{ background: #fff;
+      border-color: var(--aw-navy) !important; }}
+  [class*="st-key-convactive-"] [class*="st-key-open-"] button {{ background: var(--aw-orange) !important;
+      border-color: var(--aw-navy) !important; box-shadow: 3px 3px 0 var(--aw-navy) !important; }}
+  [class*="st-key-convactive-"] [class*="st-key-open-"] button p {{ color: #fff; font-weight: 600; }}
+  [class*="st-key-conv-"] [data-testid="stPopover"] button,
+  [class*="st-key-convactive-"] [data-testid="stPopover"] button {{ box-shadow: none !important;
+      border-color: transparent !important; background: transparent; min-height: 2.2rem; padding: 0 .35rem; }}
+  [class*="st-key-conv-"] [data-testid="stPopover"] button:hover,
+  [class*="st-key-convactive-"] [data-testid="stPopover"] button:hover {{ border-color: var(--aw-navy) !important;
+      background: #fff; }}
+  .st-key-big-newchat {{ margin: .6rem 0 .3rem; }}
+
   /* ---------- sidebar */
   [data-testid="stSidebar"] {{ border-right: 2px solid var(--aw-navy); }}
   .aw-brand {{ display:flex; align-items:center; gap:.65rem; margin:.1rem 0 .1rem; }}
@@ -271,61 +301,73 @@ def data_badge(live: bool) -> str:
     return badge("LIVE DATA", "live") if live else badge(f"SAMPLE · {sample_data.scenario()}", "sample")
 
 
-def sidebar() -> Settings:
+def sidebar(compact: bool = False) -> Settings:
+    """Shared sidebar. compact=True (Assistant page) folds the settings into one expander
+    so the page's own sidebar content (conversations) comes first, as in the Claude app."""
     live = backend.is_live()
     with st.sidebar:
         st.markdown(f'<div class="aw-brand">{aw_mark(4)}<div><div class="aw-name">AgentWatch</div>'
                     '<div class="aw-sub">Agents watching agents</div></div></div>'
                     '<div class="aw-strip" style="width:100%"></div>', unsafe_allow_html=True)
 
-        st.markdown('<div class="aw-section">Budget</div>', unsafe_allow_html=True)
-        budget = st.number_input(
-            "Budget for the next 10 minutes (USD)", min_value=0.0, step=0.05, format="%.2f",
-            key="aw_budget_input",
-            value=float(st.session_state.get("aw_budget", 0.0 if live else 0.10)),
-            help="Alert, and Part B's budget risk, when the forecast P50 total for the next "
-                 "10 minutes is above this.")
-        st.session_state["aw_budget"] = budget
+        # Page-owned slot right under the brand (the Assistant puts its conversations here).
+        st.session_state["aw_sidebar_top"] = st.container()
+        box = (st.expander("Settings", icon=":material/tune:", expanded=False) if compact
+               else st.container())
+        with box:
+            st.markdown('<div class="aw-section">Budget</div>', unsafe_allow_html=True)
+            budget = st.number_input(
+                "Budget for the next 10 minutes (USD)", min_value=0.0, step=0.05, format="%.2f",
+                key="aw_budget_input",
+                value=float(st.session_state.get("aw_budget", 0.0 if live else 0.10)),
+                help="Alert, and Part B's budget risk, when the forecast P50 total for the next "
+                     "10 minutes is above this.")
+            st.session_state["aw_budget"] = budget
 
-        st.markdown('<div class="aw-section">Data</div>', unsafe_allow_html=True)
-        if live:
-            st.markdown(badge("LIVE", "live") + '<span class="aw-mode">ClickHouse connected</span>',
-                        unsafe_allow_html=True)
-        else:
-            st.markdown(badge("SAMPLE DATA", "sample") + '<span class="aw-mode">not real results</span>',
-                        unsafe_allow_html=True, help=backend._CH_REASON)
-            scen = st.segmented_control(
-                "Sample scenario", sample_data.SCENARIOS, key="aw_scenario",
-                default=sample_data.scenario(),
-                format_func={"current": "Today", "demo": "Demo story"}.get,
-                help="Today: traces are unattributed and unpriced, as they are now. "
-                     "Demo story: the full flow with costs, forecast and a supervisor decision.")
-            if scen and scen != sample_data.scenario():
-                sample_data.set_scenario(scen)
+            st.markdown('<div class="aw-section">Data</div>', unsafe_allow_html=True)
+            if live:
+                st.markdown(badge("LIVE", "live") + '<span class="aw-mode">ClickHouse connected</span>',
+                            unsafe_allow_html=True)
+            else:
+                st.markdown(badge("SAMPLE DATA", "sample") + '<span class="aw-mode">not real results</span>',
+                            unsafe_allow_html=True, help=backend._CH_REASON)
+                scen = st.segmented_control(
+                    "Sample scenario", sample_data.SCENARIOS, key="aw_scenario",
+                    default=sample_data.scenario(),
+                    format_func={"current": "Today", "demo": "Demo story"}.get,
+                    help="Today: traces are unattributed and unpriced, as they are now. "
+                         "Demo story: the full flow with costs, forecast and a supervisor decision.")
+                if scen and scen != sample_data.scenario():
+                    sample_data.set_scenario(scen)
+                    st.cache_data.clear()
+
+            st.markdown('<div class="aw-section">Operator</div>', unsafe_allow_html=True)
+            actor = st.text_input("Your name", value=st.session_state.get("aw_actor", "operator"),
+                                  key="aw_actor_input", help="Recorded with every approval or rejection.")
+            st.session_state["aw_actor"] = actor
+            auto = st.toggle("Auto-refresh every 30 s", key="aw_auto", value=False)
+            c1, c2 = st.columns(2)
+            if c1.button("Refresh", icon=":material/refresh:", width="stretch"):
                 st.cache_data.clear()
+                st.rerun()
+            if not live and c2.button("Reset", icon=":material/restart_alt:", width="stretch", key="sb-reset",
+                                      help="Clear sample approvals"):
+                backend.reset_sample_state()
+                st.rerun()
 
-        st.markdown('<div class="aw-section">Operator</div>', unsafe_allow_html=True)
-        actor = st.text_input("Your name", value=st.session_state.get("aw_actor", "operator"),
-                              key="aw_actor_input", help="Recorded with every approval or rejection.")
-        st.session_state["aw_actor"] = actor
-        auto = st.toggle("Auto-refresh every 30 s", key="aw_auto", value=False)
-        c1, c2 = st.columns(2)
-        if c1.button("Refresh", icon=":material/refresh:", width="stretch"):
-            st.cache_data.clear()
-            st.rerun()
-        if not live and c2.button("Reset", icon=":material/restart_alt:", width="stretch", key="sb-reset",
-                                  help="Clear sample approvals"):
-            backend.reset_sample_state()
-            st.rerun()
-
-        st.markdown('<div class="aw-section">Stack</div>', unsafe_allow_html=True)
-        st.link_button("Langfuse traces", LANGFUSE_URL, icon=":material/open_in_new:", width="stretch")
-        st.caption("Timestral forecasts · Mistral Large 4 decides · ClickHouse stores · "
-                   "Langfuse traces")
+            st.markdown('<div class="aw-section">Stack</div>', unsafe_allow_html=True)
+            st.link_button("Langfuse traces", LANGFUSE_URL, icon=":material/open_in_new:", width="stretch")
+            st.caption("Timestral forecasts · Mistral Large 4 decides · ClickHouse stores · "
+                       "Langfuse traces")
     s = Settings(live=live, budget=budget, actor=actor or "operator", auto_refresh=auto,
                  scenario_key="live" if live else sample_data.scenario())
     st.session_state["aw_settings"] = s
     return s
+
+
+def sidebar_top():
+    """The sidebar slot under the brand (falls back to the sidebar when run standalone)."""
+    return st.session_state.get("aw_sidebar_top") or st.sidebar
 
 
 def settings() -> Settings:
