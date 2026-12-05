@@ -148,7 +148,10 @@ class AssistantPageTest(Offline):
         self.AppTest = AppTest
         self.tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self.tmp.name, "chats.db")
-        self.env = mock.patch.dict("os.environ", {"AGENTWATCH_CHAT_DB": self.db})
+        self.env = mock.patch.dict("os.environ", {
+            "AGENTWATCH_CHAT_DB": self.db,
+            "AGENTWATCH_CHECKPOINT_DB": os.path.join(self.tmp.name, "support.db"),
+        })
         self.env.start()
 
     def tearDown(self):
@@ -165,12 +168,16 @@ class AssistantPageTest(Offline):
         stack.enter_context(mock.patch.object(assistant, "make_langfuse", return_value=None))
         return stack
 
+    def _monitoring_page(self):
+        at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+        return at.radio[0].set_value("Monitoring").run()
+
     def _open_buttons(self, at):
         return [b for b in at.button if (b.key or "").startswith("open-")]
 
     def test_question_is_stored_and_listed(self):
         with self._live_chat():
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
             self.assertIn("No conversations yet", "".join(m.value for m in at.markdown))
             at.chat_input[0].set_value("What's the worker spend?").run()
             self.assertFalse(at.exception, [e.value for e in at.exception])
@@ -182,7 +189,7 @@ class AssistantPageTest(Offline):
 
     def test_new_conversation_then_reopen_old_one(self):
         with self._live_chat():
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
             at.chat_input[0].set_value("first question").run()
             at.button(key="big-newchat").click().run()
             self.assertEqual(at.session_state["aw_chat"], [])
@@ -200,7 +207,7 @@ class AssistantPageTest(Offline):
 
     def test_slash_commands_are_not_stored(self):
         with self._live_chat():
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
             at.chat_input[0].set_value("/help").run()
         self.assertEqual(ChatStore(self.db).list(), [])
 
@@ -209,7 +216,7 @@ class AssistantPageTest(Offline):
         cid = store.create("delete me")
         store.append(cid, {"role": "user", "content": "delete me"})
         with self._live_chat():
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
             at.button(key=f"open-{cid}").click().run()
             at.button(key=f"delete-{cid}").click().run()
             at.button(key=f"delete-confirm-{cid}").click().run()
@@ -219,7 +226,7 @@ class AssistantPageTest(Offline):
 
     def test_disabled_without_key(self):
         with mock.patch.object(assistant, "unavailable_reason", return_value="MISTRAL_API_KEY is not set"):
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
         self.assertFalse(at.exception, [e.value for e in at.exception])
         self.assertTrue(at.chat_input[0].disabled)
         self.assertTrue(any("MISTRAL_API_KEY" in m.value and "aw-notice" in m.value for m in at.markdown))
@@ -229,7 +236,7 @@ class AssistantPageTest(Offline):
         with mock.patch.object(assistant, "unavailable_reason", return_value=None), \
              mock.patch.object(assistant, "make_client", return_value=fake), \
              mock.patch.object(assistant, "make_langfuse", return_value=None):
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
             at.chat_input[0].set_value("What's the worker spend?").run()
             self.assertFalse(at.exception, [e.value for e in at.exception])
             chat = at.session_state["aw_chat"]
@@ -244,7 +251,7 @@ class AssistantPageTest(Offline):
         fake = FakeMistral()
         with mock.patch.object(assistant, "unavailable_reason", return_value=None), \
              mock.patch.object(assistant, "make_client", return_value=fake):
-            at = self.AppTest.from_file(self.PAGE, default_timeout=30).run()
+            at = self._monitoring_page()
             at.chat_input[0].set_value("/help").run()
         self.assertEqual(fake.calls, [], "slash commands never reach the model")
         self.assertEqual(at.session_state["aw_chat"][0]["role"], "note")

@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+SUPPORT_HUB = "https://support.microsoft.com/en-us/all-products-list"
+
 ENDPOINT = "https://learn.microsoft.com/api/search"
 TOPICS = {
     "m365_teams_meeting": ("Microsoft Teams meeting troubleshooting", (

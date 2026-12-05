@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Priority = Literal["low", "medium", "high", "critical"]
-AgentAction = Literal["search_policies", "lookup_policy", "finish", "escalate", "out_of_scope", "clarify", "capabilities"]
+AgentAction = Literal["search_policies", "lookup_policy", "finish", "escalate", "out_of_scope", "clarify", "capabilities", "answer_m365"]
 
 
 class PolicyRecord(BaseModel):

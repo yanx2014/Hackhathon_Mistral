@@ -21,7 +21,7 @@ def test_customer_chat_and_cli_share_worker_state(tmp_path, monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("AGENTWATCH_STATE_DB", raising=False)
     at = AppTest.from_file(str(ROOT / "src/dashboard/views/assistant.py"), default_timeout=45).run()
-    at.radio[0].set_value("Customer support").run()
+    assert at.radio[0].value == "Customer support"
     assert not at.exception
     sid = at.session_state["support_sid"]
     assert any("OneDrive" in m.value for m in at.markdown)

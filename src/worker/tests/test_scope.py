@@ -61,3 +61,89 @@ def test_pre_upgrade_review_checkpoint_reopens_without_a_decision(tmp_path):
         assert len(history) == 1 and history[0]["run_id"] == rid
         assert "unverified old draft" not in history[0]["final_response"]["answer"]
         assert service.send_message(sid, "What can you do?")["turn_id"] == 2
+
+
+@pytest.mark.parametrize(("draft", "expected"), [
+    ("Quel code d’erreur voyez-vous en ouvrant la page ?", "Quel code d’erreur voyez-vous en ouvrant la page ?"),
+    ("Pouvez-vous me donner votre mot de passe ?", "Qu’essayez-vous de faire, et à quelle étape le problème apparaît-il ?"),
+    ("Pouvez-vous visiter https://example.com ?", "Qu’essayez-vous de faire, et à quelle étape le problème apparaît-il ?"),
+])
+def test_live_clarification_allows_a_contextual_question(tmp_path, monkeypatch, draft, expected):
+    from agentwatch_support.model import SupportModel
+    from agentwatch_support.schemas import AgentStep, ModelMetrics
+    from src.supervisor.controls import Controls
+
+    controls = Controls(tmp_path / "controls.db")
+    controls.init_worker("support-agent")
+    monkeypatch.setattr(SupportModel, "decide", lambda *_: (
+        AgentStep(action="clarify", reason="Missing details", answer=draft), ModelMetrics(),
+    ))
+    with SessionService(tmp_path / "db", tmp_path / "runs", supervisor_path=controls.path) as service:
+        turn = service.send_message(service.create_session(), "J’ai un problème", mode="live")
+    assert turn["final_response"]["answer"] == expected
+    assert turn["final_response"]["intent"] == "clarify"
+    assert turn["final_response"]["proposed_action"] == "none"
+
+
+@pytest.mark.parametrize(("draft", "allowed"), [
+    ("Dans Excel, ouvrez Insertion et sélectionnez Tableau croisé dynamique.", True),
+    ("J’ai modifié les paramètres de votre organisation.", False),
+    ("Collez votre mot de passe ici.", False),
+    ("https://example.com/office", False),
+])
+def test_live_microsoft_365_can_answer_without_inventing_a_local_policy(tmp_path, monkeypatch, draft, allowed):
+    from agentwatch_support.microsoft_learn import SUPPORT_HUB
+    from agentwatch_support.model import SupportModel
+    from agentwatch_support.schemas import AgentStep, ModelMetrics
+    from src.supervisor.controls import Controls
+
+    controls = Controls(tmp_path / "controls.db")
+    controls.init_worker("support-agent")
+    monkeypatch.setattr(SupportModel, "decide", lambda *_: (
+        AgentStep(action="answer_m365", reason="General Microsoft 365 support", answer=draft),
+        ModelMetrics(),
+    ))
+    with SessionService(tmp_path / "db", tmp_path / "runs", supervisor_path=controls.path) as service:
+        sid = service.create_session()
+        service.send_message(sid, "Where can I find my invoice?", mode="mock")
+        turn = service.send_message(sid, "Comment créer un tableau croisé dynamique dans Excel ?", mode="live")
+    answer = turn["final_response"]
+    assert answer["citations"] == []
+    if allowed:
+        assert answer["intent"] == "m365_guidance"
+        assert answer["proposed_action"] == "none"
+        assert answer["answer"].startswith(draft)
+        assert SUPPORT_HUB in answer["answer"]
+        assert not turn["verified_facts"].get("last_citations")
+    else:
+        assert answer["status"] == "escalated"
+        assert draft not in answer["answer"]
+
+
+def test_microsoft_365_settings_question_reaches_live_model():
+    from agentwatch_support.conversation import direct_intent
+    from agentwatch_support.skills import CustomerSupportSkill
+
+    assert direct_intent(
+        "How do I change the security policy in Microsoft 365?",
+        offline=False, has_context=False, skill=CustomerSupportSkill.load(),
+    ) is None
+
+
+def test_microsoft_365_links_are_removed_without_losing_guidance(tmp_path, monkeypatch):
+    from agentwatch_support.model import SupportModel
+    from agentwatch_support.schemas import AgentStep, ModelMetrics
+    from src.supervisor.controls import Controls
+
+    controls = Controls(tmp_path / "controls.db")
+    controls.init_worker("support-agent")
+    monkeypatch.setattr(SupportModel, "decide", lambda *_: (
+        AgentStep(action="answer_m365", reason="Forms support",
+                  answer="Dans Forms, ouvrez Paramètres. [Autre lien](https://example.com)."),
+        ModelMetrics(),
+    ))
+    with SessionService(tmp_path / "db", tmp_path / "runs", supervisor_path=controls.path) as service:
+        result = service.send_message(service.create_session(), "Comment configurer Forms ?", mode="live")
+    answer = result["final_response"]["answer"]
+    assert answer.startswith("Dans Forms, ouvrez Paramètres.")
+    assert "example.com" not in answer

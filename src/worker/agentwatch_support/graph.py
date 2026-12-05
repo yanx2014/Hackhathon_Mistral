@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -14,7 +15,7 @@ from langgraph.graph import END, START, StateGraph
 from . import microsoft_learn
 from .classification import classify_request
 from .config import SETTINGS
-from .conversation import REPLIES, direct_intent
+from .conversation import REPLIES, clarification_question, direct_intent, reply_for
 from .guardrails import unsafe_answer, validate_final_step
 from .hooks import after_model, after_tool, before_agent, before_model, before_tool
 from .model import SupportModel
@@ -43,6 +44,10 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
         elif not intent and not pid:
             intent = direct_intent(text, offline=state.get("mode", "mock") == "mock",
                                    has_context=bool(previous), skill=skill)
+        # In live mode the model can ask a contextual question for vague requests.
+        # The workspace recipient is a required disambiguation with a verified prompt.
+        if intent == "clarify" and not needs_recipient and state.get("mode") == "live":
+            intent = None
         pinned = None
         if pid and (pid.startswith("m365_") or pid == "security_unauthorized_access"):
             pinned = pid
@@ -176,15 +181,36 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
         return {**updates, "documentation": result, "final_response": final}
 
     def respond(state: SupportState) -> dict[str, Any]:
-        action = state.get("current_step", {}).get("action")
-        reply = REPLIES.get(action)
-        if action == "clarify" and state.get("awaiting_recipient"):
-            reply = "Who needs workspace access: an employee in your organization or an external guest?"
-        fallback = reply is None
+        step = state.get("current_step", {})
+        action = step.get("action")
+        ticket = state["ticket_text"]
+        reply = reply_for(action, ticket)
+        if action == "answer_m365" and state.get("mode") == "live":
+            draft = step.get("answer") or ""
+            # Keep the guidance if the model adds an unsolicited link. Only the
+            # fixed Microsoft Support link is rendered as a source.
+            answer = re.sub(r"!?\[([^]\n]*)\]\([^\n)]*\)", r"\1", draft)
+            answer = re.sub(r"(?:https?://|www\.)[^\s<>()]+", "", answer, flags=re.IGNORECASE).strip()
+            if 0 < len(answer) <= 2400 and not unsafe_answer(draft) and "](" not in answer:
+                final = FinalResponse(
+                    ticket_id=state["ticket_id"], category="microsoft_365", intent="m365_guidance",
+                    priority="medium", routing_destination="none",
+                    answer=f"{answer}\n\n[Microsoft Support]({microsoft_learn.SUPPORT_HUB})",
+                    citations=[], proposed_action="none", requires_human=False, status="completed",
+                )
+                return {"final_response": final.model_dump(), "fallback_used": False}
+        if action == "clarify":
+            if state.get("awaiting_recipient"):
+                reply = reply_for("recipient", ticket)
+            else:
+                question = clarification_question(step.get("answer"))
+                if question and not unsafe_answer(question):
+                    reply = question
+        fallback = action not in REPLIES
         final = FinalResponse(
             ticket_id=state["ticket_id"], category="general", intent="unverified" if fallback else action,
             priority="medium", routing_destination="general_support" if fallback else "none",
-            answer=reply or "I couldn't verify a policy for this request. Please contact the official support team for help.",
+            answer=reply or reply_for("escalate", ticket),
             citations=[], proposed_action="route_to:general_support" if fallback else "none",
             requires_human=fallback, status="escalated" if fallback else "completed",
         )
@@ -204,6 +230,9 @@ def build_graph(skill: CustomerSupportSkill | None = None, *, checkpointer=None)
         if response["citations"]:
             facts.update(last_citations=response["citations"], last_route=response["routing_destination"],
                          last_approval=None)
+        elif response["intent"] == "m365_guidance":
+            for key in ("last_citations", "last_route", "last_approval"):
+                facts.pop(key, None)
         return {
             "final_response": final, "status": final["status"], "pending_action": None,
             "approval_status": None, "retrieved_policy_ids": ids, "verified_facts": facts,
