@@ -40,7 +40,7 @@ def test_sdk_retry_contract(monkeypatch, failures, attempts, fallback):
     assert metrics.fallback_used == fallback and metrics.structured_output_failures == len(failures)
     assert result.requires_human == fallback
     assert [c["max_tokens"] for c in calls] == [1024] + [2048] * (attempts-1)
-    assert all(c["retries"] is None for c in calls)
+    assert all(c["retries"].strategy == "none" and not c["retries"].retry_connection_errors for c in calls)
     if fallback:
         assert result.action == "escalate"
     else:

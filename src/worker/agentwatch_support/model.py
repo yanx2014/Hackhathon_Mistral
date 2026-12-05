@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
+from collections.abc import Mapping
 from contextlib import nullcontext
+from decimal import Decimal
 
 import httpx
 import httpx2
 from pydantic import ValidationError
 from mistralai.client.errors import NoResponseError, ResponseValidationError
+from mistralai.client.utils import BackoffStrategy, RetryConfig
 from typing import Any
 
 from .config import SETTINGS
@@ -30,7 +34,21 @@ def select_policy_mock(skill: CustomerSupportSkill, ticket_text: str):
     return skill.search(ticket_text, limit=1)[0]
 
 
-def _generation_context(model: str, state: dict[str, Any], messages: list[dict[str, str]]):
+def _telemetry_metadata(state: dict[str, Any], attempt: int, message_count: int) -> dict[str, Any]:
+    version = state.get("prompt_version", "support-v1")
+    return {
+        "agent_role": "worker",
+        "billable": True,
+        "run_id": state.get("run_id"),
+        "prompt_version": {"support-v1": "V1", "support-v2": "V2", "V1": "V1", "V2": "V2"}.get(version, "unknown"),
+        "graph_version": "1.0.0",
+        "model_call": state.get("model_calls", 0) + 1,
+        "attempt": attempt + 1,
+        "message_count": message_count,
+    }
+
+
+def _generation_context(model: str, metadata: dict[str, Any]):
     if not os.getenv("LANGFUSE_PUBLIC_KEY") or not os.getenv("LANGFUSE_SECRET_KEY"):
         return nullcontext(None)
     from langfuse import get_client
@@ -39,14 +57,41 @@ def _generation_context(model: str, state: dict[str, Any], messages: list[dict[s
         name="support-agent-decision",
         as_type="generation",
         model=model,
-        input={"message_count": len(messages)},
-        metadata={
-            "run_id": state.get("run_id"),
-            "prompt_version": state.get("prompt_version", "support-v1"),
-            "graph_version": "1.0.0",
-            "model_call": state.get("model_calls", 0) + 1,
-        },
+        metadata=metadata,
     )
+
+
+def _field(obj: Any, name: str) -> Any:
+    return obj.get(name) if isinstance(obj, Mapping) else getattr(obj, name, None)
+
+
+def _provider_usage(response: Any) -> dict[str, int]:
+    usage = _field(response, "usage")
+    # Capture only provider-reported counters. Missing input/output is not zero.
+    details = {}
+    for key, field in (("input", "prompt_tokens"), ("output", "completion_tokens"), ("total", "total_tokens")):
+        value = _field(usage, field)
+        if type(value) is int and value >= 0:
+            details[key] = value
+    if "total" not in details and "input" in details and "output" in details:
+        details["total"] = details["input"] + details["output"]
+    return details
+
+
+def _provider_cost_usd(response: Any) -> float | None:
+    # Mistral normally returns only token usage. Accept an explicit USD amount
+    # only; a non-USD or unitless charge and local price estimates are not cost evidence.
+    for obj in (_field(response, "usage"), response):
+        for name in ("total_cost_usd", "cost_usd"):
+            value = _field(obj, name)
+            if isinstance(value, (int, float, str, Decimal)) and not isinstance(value, bool):
+                try:
+                    amount = float(value)
+                except (ValueError, OverflowError):
+                    continue
+                if math.isfinite(amount) and amount >= 0:
+                    return amount
+    return None
 
 
 class SupportModel:
@@ -161,9 +206,19 @@ You are inside a bounded agent loop. Return one AgentStep only.
         response_type = GroundedStep if evidence else AgentStep
         for attempt in range(retries + 1):
             metrics.structured_output_attempts += 1
-            with _generation_context(model_name, state, messages) as generation:
+            generation_metadata = _telemetry_metadata(state, attempt, len(messages))
+            with _generation_context(model_name, generation_metadata) as generation:
+                usage: dict[str, int] = {}
+                cost_usd: float | None = None
+                reported_model = None
                 try:
-                    step, used_in, used_out = self._request_structured_step(client, messages, attempt, response_type)
+                    response = self._request_structured_response(client, messages, attempt, response_type)
+                    usage = _provider_usage(response)
+                    cost_usd = _provider_cost_usd(response)
+                    reported_model = _field(response, "model")
+                    if not response.choices or not response.choices[0].message or response.choices[0].message.parsed is None:
+                        raise MissingStep("No structured decision")
+                    step = response_type.model_validate(response.choices[0].message.parsed)
                 except Exception as exc:
                     status = getattr(exc, "status_code", None)
                     if status is None:
@@ -181,17 +236,31 @@ You are inside a bounded agent loop. Return one AgentStep only.
                     metrics.last_model_error_type = f"HTTP{status}" if status and status >= 400 else type(exc).__name__
                     metrics.fallback_used = attempt == retries or not recoverable
                     step = AgentStep(action="escalate", reason="Model decision unavailable.", requires_human=True)
-                else:
-                    metrics.input_tokens += used_in
-                    metrics.output_tokens += used_out
-                    metrics.total_tokens += used_in + used_out
-                    if generation is not None:
-                        generation.update(usage_details={"input": used_in, "output": used_out, "total": used_in + used_out})
+                # Count the actual usage even if structured output was unusable.
+                metrics.input_tokens += usage.get("input", 0)
+                metrics.output_tokens += usage.get("output", 0)
+                metrics.total_tokens += usage.get("total", usage.get("input", 0) + usage.get("output", 0))
                 if generation is not None:
-                    generation.update(output={"action": step.action}, metadata={
-                        "run_id": state.get("run_id"), "prompt_version": state.get("prompt_version", "support-v1"),
+                    metadata = {
+                        **generation_metadata,
+                        "action": step.action,
+                        "usage_source": "provider" if usage else "unavailable",
+                        "cost_source": ("provider_usd" if cost_usd is not None else
+                                        "langfuse_pricing_if_matched" if {"input", "output"} <= usage.keys() else "unavailable"),
                         **metrics.model_dump(include={"structured_output_attempts", "structured_output_failures",
-                                                     "last_model_error_type", "fallback_used"})})
+                                                     "last_model_error_type", "fallback_used"}),
+                    }
+                    details: dict[str, Any] = {"metadata": metadata}
+                    if isinstance(reported_model, str) and reported_model:
+                        details["model"] = reported_model
+                    if usage:
+                        details["usage_details"] = usage
+                    if cost_usd is not None:
+                        details["cost_details"] = {"total": cost_usd}
+                    if step.action == "escalate" and metrics.last_model_error_type:
+                        details["level"] = "ERROR"
+                        details["status_message"] = metrics.last_model_error_type
+                    generation.update(**details)
             if metrics.fallback_used or metrics.structured_output_failures < metrics.structured_output_attempts:
                 break
             time.sleep(state.get("delay_seconds", 1) * 2 ** attempt)
@@ -206,16 +275,15 @@ You are inside a bounded agent loop. Return one AgentStep only.
         return step, metrics
 
     @staticmethod
-    def _request_structured_step(client, messages, attempt, response_type):
-        response = client.chat.parse(
+    def _request_structured_response(client, messages, attempt, response_type):
+        return client.chat.parse(
             model=SETTINGS.model, messages=messages, temperature=0,
             max_tokens=2048 if attempt else 1024, reasoning_effort="low",
-            response_format=response_type, retries=None, timeout_ms=60000,
+            # One instrumented attempt must be one provider request, not SDK retries.
+            response_format=response_type,
+            retries=RetryConfig("none", BackoffStrategy(0, 0, 1, 0), False),
+            timeout_ms=60000,
         )
-        if not response.choices or not response.choices[0].message or response.choices[0].message.parsed is None:
-            raise MissingStep("No structured decision")
-        return (response_type.model_validate(response.choices[0].message.parsed),
-                int(response.usage.prompt_tokens), int(response.usage.completion_tokens))
 
 
 class MissingStep(ValueError):

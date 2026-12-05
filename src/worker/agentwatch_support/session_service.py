@@ -20,6 +20,7 @@ from .guardrails import validate_ticket
 from .conversation import WELCOME
 from .observability import trace_agent_run
 from .prompts import prompt_version
+from .supervisor_state import approved_prompt
 from .skills import CustomerSupportSkill, PROJECT_ROOT
 
 LOG = logging.getLogger(__name__)
@@ -182,6 +183,11 @@ class SessionService:
                 raise ValueError("Session is closed")
             if snapshot.next and snapshot.values.get("run_id") != run_id:
                 raise ValueError("Resolve or resume the pending turn first")
+            # Read the B gate once per new invocation, before reserving a request.
+            # An interrupted turn may resume only if unpaused, with its checkpointed prompt.
+            selected = approved_prompt()
+            if not snapshot.next and selected is None:
+                selected = prompt_version(version)
             # Reserve caller-supplied UUIDs across sessions before any model request.
             digest = hashlib.sha256(message.encode()).hexdigest()
             with self._db() as db:
@@ -199,7 +205,7 @@ class SessionService:
             initial = {
                 "session_id": sid, "run_id": run_id, "turn_id": snapshot.values.get("turn_id", 0) + 1,
                 "ticket_id": ticket_id or "", "ticket_text": message, "mode": mode, "auto_approve": False,
-                "prompt_version": prompt_version(version), "messages": messages, "started_at": now(), "completed_at": "",
+                "prompt_version": selected, "messages": messages, "started_at": now(), "completed_at": "",
                 "trace_id": run_id.replace("-", "") if mode == "live" and os.getenv("LANGFUSE_PUBLIC_KEY")
                             and os.getenv("LANGFUSE_SECRET_KEY") else None,
                 "tool_calls": 0, "model_calls": 0, "corrections": 0, "evidence": [], "search_results": [],
@@ -218,6 +224,7 @@ class SessionService:
             snapshot = self._sync(sid)
             if snapshot.interrupts or not snapshot.next:
                 raise ValueError("No interrupted execution to retry")
+            approved_prompt()  # Pause blocks resumption; do not replace the pinned checkpoint prompt.
             return self._invoke(sid, snapshot.values["run_id"], snapshot.values["mode"], None)
 
     def _invoke(self, sid, run_id, mode, command):

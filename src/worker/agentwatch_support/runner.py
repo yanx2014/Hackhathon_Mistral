@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from .session_service import SessionService
 from .prompts import prompt_version
+from .supervisor_state import WorkerControlUnavailable, WorkerPaused, control_enabled
 
 
 def public_response(state):
@@ -42,7 +43,7 @@ def chat_main(argv=None):
     parser.add_argument("--mode", choices=("mock", "live"), default="mock")
     args = parser.parse_args(argv)
     mode = args.mode
-    version = prompt_version()
+    version = None if control_enabled() else prompt_version()
     with SessionService() as service:
         sid = args.session_id or service.create_session()
         print("AgentWatch | Session", sid, "|", mode)
@@ -79,8 +80,11 @@ def chat_main(argv=None):
                     mode = arg
                     print("Mode", mode)
                 elif command == "/prompt":
-                    version = prompt_version(arg)
-                    print("Worker prompt", version)
+                    if control_enabled():
+                        print("Worker prompt is managed by the supervisor.")
+                    else:
+                        version = prompt_version(arg)
+                        print("Worker prompt", version)
                 elif command == "/retry":
                     state = service.retry(sid)
                     display(state)
@@ -100,6 +104,8 @@ def chat_main(argv=None):
                 print()
                 return
             except ValueError as exc:
+                print(str(exc))
+            except (WorkerPaused, WorkerControlUnavailable) as exc:
                 print(str(exc))
             except RuntimeError as exc:
                 print(f"Worker unavailable ({type(exc).__name__}). Check configuration and use /retry.")
