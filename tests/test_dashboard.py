@@ -277,6 +277,32 @@ class AppSmokeTest(unittest.TestCase):
         self.assertFalse([b for b in at.button if (b.key or "").startswith("big-approve-")])
 
 
+class MissingForecastTableTest(unittest.TestCase):
+    """Live ClickHouse before Part A's first forecast: unavailable, not an error."""
+    ERR = ("Received ClickHouse exception, code: 60, server response: Code: 60. DB::Exception: "
+           "Unknown table expression identifier 'agentwatch_forecasts' in scope SELECT payload_json")
+
+    def _ch(self):
+        return mock.Mock(query=mock.Mock(side_effect=RuntimeError(self.ERR)))
+
+    def test_forecast_and_backtest_are_unavailable(self):
+        with mock.patch.object(backend, "clickhouse", return_value=self._ch()), \
+             mock.patch.object(backend, "_resolve", side_effect=lambda mod, fn: (
+                 None if mod == "dashboard_data" else (lambda *a, **k: None))):
+            for getter in (backend.get_latest_forecast, backend.get_backtest):
+                r = getter()
+                self.assertEqual(r.source, backend.LIVE)
+                self.assertIsNone(r.value)
+                self.assertIn("no forecasts saved yet", r.note)
+
+    def test_other_errors_still_raise(self):
+        ch = mock.Mock(query=mock.Mock(side_effect=RuntimeError("Code: 516. Authentication failed")))
+        with mock.patch.object(backend, "clickhouse", return_value=ch), \
+             mock.patch.object(backend, "_resolve", return_value=None):
+            with self.assertRaises(RuntimeError):
+                backend.get_latest_forecast()
+
+
 class DecisionInputTests(unittest.TestCase):
     def test_explicit_sample_mode_does_not_open_live_connection_or_read_d(self):
         with mock.patch.dict("os.environ", {"AGENTWATCH_FORCE_SAMPLE": "1"}), \

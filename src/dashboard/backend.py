@@ -212,6 +212,16 @@ def _ref_cost_history(ch, *, start_utc: datetime, end_utc: datetime) -> list[dic
     return out
 
 
+NO_FC_TABLE_NOTE = (f"no forecasts saved yet: Part A's forecast job hasn't created "
+                    f"`{FC_TABLE}` in ClickHouse")
+
+
+def _no_forecast_table(e: Exception) -> bool:
+    """ClickHouse UNKNOWN_TABLE (code 60) for the forecast table: nothing forecast yet, not a failure."""
+    msg = str(e)
+    return FC_TABLE in msg and ("code: 60" in msg or "Unknown table" in msg)
+
+
 def _ref_latest_forecast(ch, *, include_fixture: bool = False, before_utc: datetime | None = None):
     where = [] if include_fixture else ["source = 'langfuse'"]
     params = {}
@@ -250,7 +260,12 @@ def get_latest_forecast() -> Result[Optional[Forecast]]:
     if ch is None:
         return Result(sample_data.latest_forecast(), SAMPLE, sample_data.forecast_note() or _CH_REASON)
     fn = _resolve("dashboard_data", "get_latest_forecast") or _ref_latest_forecast
-    payload = fn(ch, include_fixture=False)
+    try:
+        payload = fn(ch, include_fixture=False)
+    except Exception as e:  # noqa: BLE001
+        if _no_forecast_table(e):
+            return Result(None, LIVE, NO_FC_TABLE_NOTE)
+        raise
     if payload is None:
         return Result(None, LIVE, "no Timestral forecast from real traces saved yet "
                                   "(needs ≥20 priced worker minutes)")
@@ -266,7 +281,12 @@ def get_backtest() -> Result[Optional[Backtest]]:
         return Result(sample_data.backtest(), SAMPLE,
                       sample_data.forecast_note() or why)
     now = _utcnow()
-    payload = _ref_latest_forecast(ch, before_utc=now - timedelta(minutes=HORIZON))
+    try:
+        payload = _ref_latest_forecast(ch, before_utc=now - timedelta(minutes=HORIZON))
+    except Exception as e:  # noqa: BLE001
+        if _no_forecast_table(e):
+            return Result(None, LIVE, NO_FC_TABLE_NOTE)
+        raise
     if payload is None:
         return Result(None, LIVE, "no forecast whose 10-minute holdout has finished yet")
     fc = Forecast.model_validate(payload)
