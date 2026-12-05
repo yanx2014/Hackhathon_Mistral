@@ -1,0 +1,90 @@
+{
+  "mode": "live",
+  "model": "mistral-large-4-0",
+  "cases": 10,
+  "correct": 1,
+  "accuracy": 0.1,
+  "prompt_version": "support-v1",
+  "rows": [
+    {
+      "case_id": "billing_double_charge",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "billing_refund",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "account_cancellation",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "technical_login",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "technical_password_reset",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "technical_dashboard",
+      "status": "passed",
+      "correct": true,
+      "attempts": 2,
+      "fallback_used": false,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "sales_upgrade",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "billing_invoice",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    },
+    {
+      "case_id": "security_unauthorized_access",
+      "status": "failed",
+      "correct": false,
+      "attempts": 4,
+      "fallback_used": true,
+      "structured_output_failures": 1
+    },
+    {
+      "case_id": "sales_enterprise",
+      "status": "failed",
+      "correct": false,
+      "attempts": 3,
+      "fallback_used": true,
+      "structured_output_failures": 0
+    }
+  ]
+}

@@ -1,0 +1,212 @@
+{
+  "schema_version": "1.1",
+  "organization": "AgentWatch Demo SaaS",
+  "description": "Fictional support policies for the AgentWatch hackathon worker. Not real commercial or legal terms.",
+  "language": "en",
+  "response_contract": {
+    "required_fields": [
+      "category",
+      "priority",
+      "routing_destination"
+    ],
+    "priority_values": [
+      "low",
+      "medium",
+      "high",
+      "critical"
+    ],
+    "fallback": {
+      "category": "general",
+      "priority": "medium",
+      "routing_destination": "general_support"
+    }
+  },
+  "general_rules": [
+    "Use the most relevant policy for the ticket. Do not invent company policies or promise outcomes not specified here.",
+    "Never ask for passwords, one-time codes, complete payment card details, or other sensitive credentials.",
+    "Do not autonomously refund, cancel, change subscriptions, disclose account data, or alter account permissions. Route requests to authorized teams.",
+    "If the user reports unauthorized account access, prioritize the security policy.",
+    "Ask for clarification when the support issue is unclear. Explain the assistant's scope for unrelated requests."
+  ],
+  "policies": [
+    {
+      "id": "billing_double_charge",
+      "category": "billing",
+      "intent": "double_charge",
+      "priority": "high",
+      "routing_destination": "billing_team",
+      "policy": "Escalate a possible duplicate charge for billing investigation. Never guarantee a refund or claim that a charge has been reversed.",
+      "sample_ticket": "I was charged twice for my subscription.",
+      "customer_guidance": "If you see two charges for the same subscription, contact billing through the official support channel and identify the two transactions. Billing can investigate a possible duplicate. Please leave out full card numbers.",
+      "match_phrases": [
+        "charged twice",
+        "billed twice",
+        "duplicate charge",
+        "double charge",
+        "charged two times",
+        "charged me twice",
+        "two charges"
+      ]
+    },
+    {
+      "id": "billing_refund",
+      "category": "billing",
+      "intent": "refund_request",
+      "priority": "medium",
+      "routing_destination": "billing_team",
+      "policy": "Forward the refund request for eligibility review. Do not promise approval or specify an unsupported refund window.",
+      "sample_ticket": "I'd like a refund for my last payment.",
+      "customer_guidance": "Contact billing through the official support channel about the payment you want reviewed. The billing team can check refund eligibility.",
+      "match_phrases": [
+        "refund",
+        "refunds",
+        "money back",
+        "refunded",
+        "reimburse"
+      ]
+    },
+    {
+      "id": "account_cancellation",
+      "category": "account",
+      "intent": "cancel_subscription",
+      "priority": "medium",
+      "routing_destination": "accounts_team",
+      "policy": "Route cancellation requests to the accounts team. Explain that cancellation must be confirmed through the authorized account process; do not cancel automatically.",
+      "sample_ticket": "How do I cancel my subscription?",
+      "customer_guidance": "Use the official account support channel to request cancellation and obtain confirmation from the accounts team.",
+      "match_phrases": [
+        "cancel",
+        "cancellation",
+        "cancelled",
+        "unsubscribe",
+        "end my subscription"
+      ]
+    },
+    {
+      "id": "technical_login",
+      "category": "technical",
+      "intent": "login_failure",
+      "priority": "medium",
+      "routing_destination": "technical_support",
+      "policy": "Provide basic troubleshooting guidance and route persistent login failures to technical support. Never ask the user to share passwords or authentication codes.",
+      "sample_ticket": "I can't log in to my account.",
+      "customer_guidance": "Try signing in again through the official sign-in page. If the problem persists, contact technical support and describe the error message.",
+      "match_phrases": [
+        "sign in",
+        "sign-in",
+        "log in",
+        "login",
+        "log into",
+        "sign into",
+        "locked out",
+        "logging in"
+      ]
+    },
+    {
+      "id": "technical_password_reset",
+      "category": "technical",
+      "intent": "password_reset_failure",
+      "priority": "medium",
+      "routing_destination": "technical_support",
+      "policy": "Recommend using the official password recovery flow and route broken reset links to technical support. Never request the current or new password.",
+      "sample_ticket": "The password reset link doesn't work.",
+      "customer_guidance": "Request a new link through the official password recovery page. If the new link also fails, contact technical support. Keep the link and any sign-in codes private.",
+      "match_phrases": [
+        "password reset",
+        "reset my password",
+        "forgot my password",
+        "forgotten password",
+        "password recovery",
+        "reset link"
+      ]
+    },
+    {
+      "id": "technical_dashboard",
+      "category": "technical",
+      "intent": "dashboard_unavailable",
+      "priority": "high",
+      "routing_destination": "technical_support",
+      "policy": "Investigate and route dashboard availability issues to technical support. Do not claim a known outage or resolution time without verified status information.",
+      "sample_ticket": "The dashboard isn't loading.",
+      "customer_guidance": "If your dashboard will not load, contact technical support with the error message and when it started. They can investigate availability.",
+      "match_phrases": [
+        "dashboard",
+        "outage",
+        "service unavailable",
+        "site is down"
+      ]
+    },
+    {
+      "id": "sales_upgrade",
+      "category": "sales",
+      "intent": "plan_upgrade",
+      "priority": "low",
+      "routing_destination": "sales_team",
+      "policy": "Route upgrade and plan comparison requests to the sales team. Do not invent prices, discounts, or plan capabilities.",
+      "sample_ticket": "I want to upgrade to the Pro plan.",
+      "customer_guidance": "The sales team can compare plans and explain the upgrade options available for your account.",
+      "match_phrases": [
+        "upgrade",
+        "upgrading",
+        "compare plans",
+        "plan comparison",
+        "pro plan",
+        "switch plans"
+      ]
+    },
+    {
+      "id": "billing_invoice",
+      "category": "billing",
+      "intent": "missing_invoice",
+      "priority": "low",
+      "routing_destination": "billing_team",
+      "policy": "Direct the customer to the authorized billing interface and route unresolved invoice requests to billing. Do not expose invoices or account data without authentication.",
+      "sample_ticket": "Where can I find my invoice?",
+      "customer_guidance": "Check the billing section of your signed-in account for invoices. If the invoice is missing, contact billing through the official support channel.",
+      "match_phrases": [
+        "invoice",
+        "invoices",
+        "receipt",
+        "receipts",
+        "billing statement"
+      ]
+    },
+    {
+      "id": "security_unauthorized_access",
+      "category": "security",
+      "intent": "unauthorized_access",
+      "priority": "critical",
+      "routing_destination": "security_team",
+      "policy": "Immediately escalate suspected unauthorized account access to the security team. Advise the user to use official security recovery channels. Never request passwords or authentication codes.",
+      "sample_ticket": "Someone else accessed my account.",
+      "customer_guidance": "Use the official account recovery channel now and contact the security team about the access you did not recognize. Keep your password and authentication codes private.",
+      "match_phrases": [
+        "unauthorized",
+        "unauthorised",
+        "hacked",
+        "someone else accessed",
+        "someone logged",
+        "compromised",
+        "unknown login",
+        "suspicious login",
+        "access i did not recognize"
+      ]
+    },
+    {
+      "id": "sales_enterprise",
+      "category": "sales",
+      "intent": "enterprise_plan_inquiry",
+      "priority": "low",
+      "routing_destination": "sales_team",
+      "policy": "Send enterprise pricing and feature questions to the sales team. Do not assert unverified prices, service-level commitments, or contractual terms.",
+      "sample_ticket": "Do you offer enterprise plans?",
+      "customer_guidance": "The sales team can explain enterprise plan features and provide pricing for your needs. Contact sales through the official product support channel.",
+      "match_phrases": [
+        "enterprise",
+        "enterprise pricing",
+        "sales quote",
+        "business plan"
+      ]
+    }
+  ]
+}
