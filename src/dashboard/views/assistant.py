@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from src.dashboard import assistant, backend, sample_data, ui  # noqa: E402
+from src.dashboard import assistant, backend, ui  # noqa: E402
 
 SUGGESTIONS = [
     (":material/savings:", "Why is the budget check unavailable?"),

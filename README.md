@@ -14,18 +14,40 @@ streamlit run src/dashboard/app.py
 python -m pytest -q                # A, B and C tests
 ```
 
-Optional `.env` settings:
+Open http://localhost:8501. The two big tabs at the top switch between **Dashboard** and **Assistant**;
+the sidebar holds the shared settings (budget for the next 10 minutes, data mode, operator name).
+
+### Live data
+With the `CLICKHOUSE_*` keys in `.env` (and `clickhouse-connect`, included in `requirements.txt`) the
+app shows **LIVE** data. Without them it runs on clearly labelled **SAMPLE** data.
+
+In live mode, "Ask supervisor" stays disabled until all of these are true; the action panel lists
+whatever is missing:
+- priced worker calls exist (the support agent has run)
+- Part A's forecast job has written a forecast (it creates `agentwatch_forecasts` on its first run;
+  until then the Forecast blocks say "no forecasts saved yet")
+- a budget above $0 is set in the sidebar
+- `AGENTWATCH_QUALITY_MINIMUM` is set in `.env`
+
+### `.env` settings
+See `.env.example` for the full list. Beyond the Mistral / Langfuse / ClickHouse keys:
+- `AGENTWATCH_QUALITY_MINIMUM`: **required live**, accuracy floor in [0,1] for the supervisor (e.g. `0.9`).
+- `AGENTWATCH_MIN_QUALITY_SAMPLES`: optional; without it Part B never recommends a rollback.
+- `MISTRAL_MODEL`: model for the Assistant (default `mistral-large-4`).
 - `LANGFUSE_PROJECT_ID`: makes trace links open directly in the project.
 - `AGENTWATCH_STATE_DB`: Part B's state DB (default `agentwatch.db`).
 - `AGENTWATCH_SAMPLE_SCENARIO`: which sample scenario to start in when ClickHouse isn't configured, `current` or `demo`.
+- `AGENTWATCH_FORCE_SAMPLE=1`: use sample data even when ClickHouse is configured (rehearsals).
 
 ## Layout
 
 | Path | Owner | Role |
 |---|---|---|
 | `src/common/contracts.py` | C | Shared Pydantic models. `Forecast` is Part A's issue #1 wire JSON, so A's `adapt_forecast(payload, contract=Forecast)` round-trips unchanged |
-| `src/dashboard/app.py` | C | Streamlit entry point with two pages: Dashboard and Assistant |
-| `src/dashboard/views/` | C | `dashboard.py` (the 4 data blocks) and `assistant.py` (the chat page, restyled from the Agora89 assistant) |
+| `src/dashboard/app.py` | C | Streamlit entry point: Dashboard and Assistant as top tabs |
+| `src/dashboard/ui.py` | C | Shared design system (sky blue / white / orange pixel theme), status tiles, sidebar |
+| `src/dashboard/views/` | C | `dashboard.py` (status tiles, action panel, the 4 data blocks in tabs) and `assistant.py` (the chat page, restyled from the Agora89 assistant) |
+| `.streamlit/config.toml` | C | Streamlit theme (colours, square corners, pixel heading font) |
 | `src/dashboard/assistant.py` | C | Chat logic: Mistral Large 4 with read-only tools over the 4 blocks, streaming, Langfuse tracing |
 | `src/dashboard/backend.py` | C | The only place the UI gets data from: ClickHouse queries plus adapters over A, B and D |
 | `src/dashboard/sample_data.py` | C | **Sample data only**, used until the real parts are connected. The UI shows a `SAMPLE DATA` badge with the reason |
@@ -33,8 +55,16 @@ Optional `.env` settings:
 | `src/supervisor/` | B | Mistral recommendation, validation, approval/rollback |
 | `src/worker/` | D | Support agent, v1/v2 prompt evaluation |
 
-## Dashboard data blocks
-The page is organised in 4 blocks: **1 Worker metrics · 2 History · 3 Forecast · 4 Supervision & impact**.
+## Dashboard
+The top of the page answers the operator's two questions first:
+- **Status tiles**: budget for the next 10 minutes (forecast P50 vs budget), supervisor (decision
+  waiting?), worker (active prompt, running/paused) and data (LIVE/SAMPLE).
+- **Flow strip**: Watch → Forecast → Decide → Approve → Measure, with the current step highlighted.
+- **Action panel**: Approve / Reject the pending recommendation (with its countdown), or Ask the
+  supervisor, with a checklist of anything that blocks it.
+
+Below, the 4 data blocks sit in tabs: **Spend** (1 Worker metrics · 2 History), **Forecast** (3),
+**Before / after** and **Decisions & evidence** (4 Supervision & impact).
 The function signatures for each part, and the rules (missing values are `None` and shown as "unavailable"; `agent_role=unknown` is never worker spend), are in
 **[docs/dashboard-data-contract.md](docs/dashboard-data-contract.md)**.
 
