@@ -93,23 +93,41 @@ def _table(database: str | None) -> str:
     return f"`{database}`.{TABLE}"
 
 
+FORECAST_SCHEMA = (
+    ("forecast_id", "String"),
+    ("cutoff_utc", "DateTime64(3, 'UTC')"),
+    ("created_at_utc", "DateTime64(3, 'UTC')"),
+    ("model_name", "String"),
+    ("model_revision", "String"),
+    ("source", "LowCardinality(String)"),
+    ("payload_json", "String"),
+)
+FORECAST_COLUMNS = [name for name, _ in FORECAST_SCHEMA]
+
+
+def _create_forecast_table(clickhouse, table: str, *, idempotent: bool = True) -> None:
+    prefix = "IF NOT EXISTS " if idempotent else ""
+    columns = ", ".join(f"{name} {type_}" for name, type_ in FORECAST_SCHEMA)
+    clickhouse.command(
+        f"CREATE TABLE {prefix}{table} ({columns}) "
+        "ENGINE = MergeTree ORDER BY (cutoff_utc, forecast_id, created_at_utc)"
+    )
+
+
+def ensure_forecast_table(clickhouse, *, database: str | None = None) -> None:
+    """Create the forecast table if absent, never replace or write existing data."""
+    _create_forecast_table(clickhouse, _table(database))
+
+
 def persist_forecast(clickhouse, result: Mapping[str, Any], *, database: str | None = None) -> None:
     table = _table(database)
-    clickhouse.command(f"""
-        CREATE TABLE IF NOT EXISTS {table} (
-            forecast_id String, cutoff_utc DateTime64(3, 'UTC'),
-            created_at_utc DateTime64(3, 'UTC'), model_name String,
-            model_revision String, source LowCardinality(String),
-            payload_json String
-        ) ENGINE = MergeTree ORDER BY (cutoff_utc, forecast_id, created_at_utc)
-    """)
-    columns = ["forecast_id", "cutoff_utc", "created_at_utc", "model_name", "model_revision", "source", "payload_json"]
+    ensure_forecast_table(clickhouse, database=database)
     clickhouse.insert(
         table,
         [[result["forecast_id"], _utc(result["cutoff_utc"]), _utc(result["created_at_utc"]),
           result["model_name"], result["model_revision"], result["source"],
           json.dumps(result, allow_nan=False, sort_keys=True)]],
-        column_names=columns,
+        column_names=FORECAST_COLUMNS,
     )
 
 
