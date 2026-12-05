@@ -1,0 +1,9 @@
+{
+  "agent_id": "support-agent",
+  "active_prompt_version": "V2",
+  "budget_usd_next_10_min": 0.05,
+  "recent_actual_cost_usd_per_min": 0.003,
+  "quality_accuracy": 0.95,
+  "quality_sample_size": 20,
+  "quality_minimum": 0.90
+}

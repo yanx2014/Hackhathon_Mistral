@@ -10,9 +10,11 @@ if __name__=='__main__':
     root=Path(__file__).parent/'tests/fixtures'
     f=json.loads((root/'mock_forecast.json').read_text()); f['cutoff_timestamp']=datetime.now(timezone.utc).isoformat()
     e=json.loads((root/'mock_evaluations.json').read_text())
-    print('MOCK forecast and evaluations; '+('REAL Mistral call' if args.live else 'MOCK Mistral decision'))
+    context=json.loads((root/'mock_decision_context.json').read_text())
+    print('MOCK forecast, context, evaluations and sample threshold (20); '
+          + ('REAL Mistral call' if args.live else 'MOCK Mistral decision'))
     kwargs={} if args.live else {'decider':lambda _: {'action':'ROLLBACK_PROMPT','reason':'Mock evidence'}}
-    r=recommend(f,.65,1,'v2',e,**kwargs)
+    r=recommend(f,context,e,min_quality_samples=20,**kwargs)
     with TemporaryDirectory() as d:
         c=Controls(str(Path(d)/'demo.db')); c.init_worker(f['agent_id']); rid=c.register(r)
         print(json.dumps(r,indent=2)); print('Before:',c.get_worker(f['agent_id']))

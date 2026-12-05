@@ -1,61 +1,242 @@
-import json, math, os
+"""Validate Part A's cost forecast and build the supervisor's decision inputs."""
+
+import json
+import math
+import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from uuid import uuid4
+
 from .prompts import SYSTEM_PROMPT
 
-ACTIONS = {'KEEP', 'ROLLBACK_PROMPT', 'PAUSE'}
+ACTIONS = {"KEEP", "ROLLBACK_PROMPT", "PAUSE"}
+PROMPT_VERSIONS = {"V1", "V2"}
+FORECAST_FIELDS = {
+    "forecast_id", "agent_id", "metric", "unit", "cutoff_timestamp",
+    "interval_seconds", "horizon", "predicted_values", "predicted_total",
+}
+DECISION_FIELDS = {
+    "agent_id", "active_prompt_version", "budget_usd_next_10_min",
+    "recent_actual_cost_usd_per_min", "quality_accuracy", "quality_sample_size",
+    "quality_minimum",
+}
+EVALUATION_FIELDS = ("accuracy_v1", "accuracy_v2", "avg_cost_v1", "avg_cost_v2")
+TELEMETRY_SERIES = ("predicted_duration_ms", "predicted_input_tokens", "predicted_output_tokens")
+TELEMETRY_SCALARS = ("duration_ms", "duration_limit_ms", "input_tokens", "output_tokens")
+
 
 def number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        raise ValueError('Expected finite nonnegative number')
+        raise ValueError("Expected finite nonnegative number")
     return value
 
-def build_context(forecast, current_cost, budget, current_prompt, evaluations):
-    if (forecast['metric'], forecast['unit'], forecast['interval_seconds'], forecast['horizon']) != ('cost','USD/min',60,10):
-        raise ValueError('Unexpected forecast contract')
-    values = forecast['predicted_values']
-    if len(values) != 10: raise ValueError('Expected ten predictions')
-    total = sum(number(v) for v in values)
-    if not math.isclose(total, number(forecast['predicted_total']), abs_tol=1e-8): raise ValueError('Forecast total mismatch')
-    cutoff = datetime.fromisoformat(forecast['cutoff_timestamp'])
-    if cutoff.tzinfo is None: raise ValueError('Timezone required')
-    if not all(isinstance(forecast[k], str) and forecast[k] for k in ('forecast_id','agent_id')): raise ValueError('Missing IDs')
-    if current_prompt not in ('v1','v2'): raise ValueError('Unknown prompt')
-    current_cost, budget = number(current_cost), number(budget)
-    if budget == 0: raise ValueError('Budget must be positive')
-    e = {k: number(evaluations[k]) for k in ('accuracy_v1','accuracy_v2','avg_cost_v1','avg_cost_v2') if evaluations.get(k) is not None}
-    if any(e.get(k,0)>1 for k in ('accuracy_v1','accuracy_v2')): raise ValueError('Accuracy must be in [0,1]')
-    allowed = len(e)==4 and current_prompt=='v2' and e['accuracy_v1']>=e['accuracy_v2'] and e['avg_cost_v1']<e['avg_cost_v2']
-    projected = current_cost + total
-    return {'forecast': {k:forecast[k] for k in ('forecast_id','agent_id','metric','unit','cutoff_timestamp','predicted_values','predicted_total')}, 'current_cost_usd':current_cost,'budget_usd':budget,'projected_cost_usd':round(projected,8),'budget_at_risk':projected>budget,'current_prompt':current_prompt,'evaluations':e,'rollback_allowed':allowed}
+
+def accuracy(value):
+    if number(value) > 1:
+        raise ValueError("Accuracy must be in [0,1]")
+    return value
+
+
+def count(value, minimum=0):
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"Expected integer >= {minimum}")
+    return value
+
+
+def identifier(value):
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError("Expected a nonempty identifier")
+    return value
+
+
+def parse_timestamp(value):
+    value = identifier(value)
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None:
+        raise ValueError("Timezone required")
+    return timestamp
+
+
+def series(values):
+    if not isinstance(values, (list, tuple)) or len(values) != 10:
+        raise ValueError("Expected ten prediction values")
+    return [number(value) for value in values]
+
+
+def build_context(forecast, decision_context, evaluations=None, *, telemetry=None,
+                  min_quality_samples=None):
+    if not isinstance(forecast, Mapping) or set(forecast) != FORECAST_FIELDS:
+        raise ValueError("Expected the nine-field cost forecast")
+    if (forecast["metric"], forecast["unit"], forecast["interval_seconds"], forecast["horizon"]) != (
+        "cost", "USD/min", 60, 10
+    ):
+        raise ValueError("Unexpected forecast contract")
+    identifier(forecast["forecast_id"])
+    agent_id = identifier(forecast["agent_id"])
+    parse_timestamp(forecast["cutoff_timestamp"])
+    values = series(forecast["predicted_values"])
+    predicted_total = number(forecast["predicted_total"])
+    if not math.isclose(sum(values), predicted_total, abs_tol=1e-8):
+        raise ValueError("Forecast total mismatch")
+
+    if not isinstance(decision_context, Mapping) or set(decision_context) != DECISION_FIELDS:
+        raise ValueError("Unexpected decision context fields")
+    decision_context = dict(decision_context)
+    if decision_context["agent_id"] != agent_id:
+        raise ValueError("Forecast and decision context agent IDs differ")
+    prompt = decision_context["active_prompt_version"]
+    if identifier(prompt) not in PROMPT_VERSIONS:
+        raise ValueError("Expected active prompt version V1 or V2")
+    budget = number(decision_context["budget_usd_next_10_min"])
+    recent_cost = decision_context["recent_actual_cost_usd_per_min"]
+    if recent_cost is not None:
+        number(recent_cost)
+    sample_size = count(decision_context["quality_sample_size"])
+    current_accuracy = decision_context["quality_accuracy"]
+    if current_accuracy is not None:
+        accuracy(current_accuracy)
+    if (current_accuracy is None) != (sample_size == 0):
+        raise ValueError("Quality accuracy and sample size are inconsistent")
+    quality_minimum = accuracy(decision_context["quality_minimum"])
+    if min_quality_samples is not None:
+        count(min_quality_samples, minimum=1)
+    quality_sufficient = min_quality_samples is not None and sample_size >= min_quality_samples
+    quality_below_minimum = current_accuracy < quality_minimum if quality_sufficient else None
+
+    # This is the existing Part B evidence format. Ignore unrelated external metadata.
+    if evaluations is not None and not isinstance(evaluations, Mapping):
+        raise ValueError("Expected comparative evaluations")
+    evaluations = evaluations if evaluations is not None else {}
+    evidence = {}
+    for key in EVALUATION_FIELDS:
+        value = evaluations.get(key)
+        evidence[key] = (accuracy(value) if key.startswith("accuracy") else number(value)) if value is not None else None
+
+    if telemetry is not None and (
+        not isinstance(telemetry, Mapping) or set(telemetry) - {*TELEMETRY_SCALARS, *TELEMETRY_SERIES}
+    ):
+        raise ValueError("Unexpected telemetry fields")
+    telemetry = telemetry if telemetry is not None else {}
+    metrics = {}
+    for key in TELEMETRY_SCALARS:
+        value = telemetry.get(key)
+        metrics[key] = number(value) if value is not None else None
+    for key in TELEMETRY_SERIES:
+        values_for_metric = telemetry.get(key)
+        metrics[key] = series(values_for_metric) if values_for_metric is not None else None
+    latency_limit = metrics["duration_limit_ms"]
+    predicted_duration = metrics["predicted_duration_ms"]
+    observed_duration = metrics["duration_ms"]
+    available_durations = [value for value in (observed_duration, *(predicted_duration or [])) if value is not None]
+    latency_at_risk = (
+        max(available_durations) > latency_limit
+        if available_durations and latency_limit is not None else None
+    )
+
+    budget_at_risk = predicted_total > budget
+    rollback_allowed = (
+        budget_at_risk and prompt == "V2" and quality_sufficient
+        and latency_limit is None  # Comparative V1 latency is unavailable.
+        and all(value is not None for value in evidence.values())
+        and evidence["accuracy_v1"] >= max(quality_minimum, current_accuracy, evidence["accuracy_v2"])
+        and evidence["avg_cost_v1"] < evidence["avg_cost_v2"]
+    )
+    return {
+        "forecast": {**forecast, "predicted_values": values},
+        "decision_context": decision_context,
+        "evaluations": evidence,
+        "telemetry": metrics,
+        "min_quality_samples": min_quality_samples,
+        "budget_at_risk": budget_at_risk,
+        "quality_sample_sufficient": quality_sufficient,
+        "quality_below_minimum": quality_below_minimum,
+        "latency_at_risk": latency_at_risk,
+        "rollback_allowed": rollback_allowed,
+    }
+
 
 def validate_decision(decision, context):
-    if not isinstance(decision,dict) or set(decision)!= {'action','reason'} or not isinstance(decision['action'],str) or decision['action'] not in ACTIONS or not isinstance(decision['reason'],str) or not decision['reason'].strip() or len(decision['reason'])>2000:
-        raise ValueError('Invalid model response')
-    if decision['action']=='ROLLBACK_PROMPT' and not context['rollback_allowed']: raise ValueError('Unsafe rollback')
-    if decision['action']!='KEEP' and not context['budget_at_risk']: raise ValueError('Unnecessary intervention')
+    if (
+        not isinstance(decision, dict) or set(decision) != {"action", "reason"}
+        or not isinstance(decision["action"], str) or decision["action"] not in ACTIONS
+        or not isinstance(decision["reason"], str) or not decision["reason"].strip()
+        or len(decision["reason"]) > 2000
+    ):
+        raise ValueError("Invalid model response")
+    if decision["action"] == "ROLLBACK_PROMPT" and not context["rollback_allowed"]:
+        raise ValueError("Unsafe rollback")
+    if decision["action"] == "PAUSE" and not any(
+        context[key] for key in ("budget_at_risk", "quality_below_minimum", "latency_at_risk")
+    ):
+        raise ValueError("Unnecessary intervention")
     return decision
+
 
 def call_mistral(context):
     from dotenv import load_dotenv
     from mistralai import Mistral
     from langfuse import get_client
     load_dotenv()
-    model = os.getenv('MISTRAL_MODEL','mistral-large-4')
-    client = Mistral(api_key=os.environ['MISTRAL_API_KEY'])
+    model = os.getenv("MISTRAL_MODEL", "mistral-large-4")
+    client = Mistral(api_key=os.environ["MISTRAL_API_KEY"])
     lf = get_client()
-    messages = [{'role':'system','content':SYSTEM_PROMPT},{'role':'user','content':json.dumps(context,allow_nan=False)}]
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(context, allow_nan=False)},
+    ]
     try:
-        with lf.start_as_current_observation(name='agentwatch-supervisor',as_type='generation',model=model,input=messages,metadata={'agent_id':'supervisor','forecast_id':context['forecast']['forecast_id']}) as gen:
-            response=client.chat.complete(model=model,messages=messages,response_format={'type':'json_object'})
-            content=response.choices[0].message.content
-            if isinstance(content,list): content=''.join(c.text for c in content if c.type=='text')
-            usage=response.usage
-            gen.update(output=content,usage_details={k:v for k,v in {'input':usage.prompt_tokens,'output':usage.completion_tokens,'total':usage.total_tokens}.items() if v is not None} if usage else None)
-            return validate_decision(json.loads(content),context)
-    finally: lf.flush()
+        with lf.start_as_current_observation(
+            name="agentwatch-supervisor", as_type="generation", model=model,
+            input=messages,
+            metadata={
+                "agent_id": "supervisor",
+                "agent_role": "supervisor",
+                "forecast_id": context["forecast"]["forecast_id"],
+            },
+        ) as generation:
+            response = client.chat.complete(
+                model=model, messages=messages, response_format={"type": "json_object"},
+            )
+            content = response.choices[0].message.content
+            if isinstance(content, list):
+                content = "".join(chunk.text for chunk in content if chunk.type == "text")
+            usage = response.usage
+            usage_details = None
+            if usage is not None:
+                usage_details = {
+                    key: value for key, value in {
+                        "input": usage.prompt_tokens,
+                        "output": usage.completion_tokens,
+                        "total": usage.total_tokens,
+                    }.items() if value is not None
+                }
+            generation.update(output=content, usage_details=usage_details)
+        return validate_decision(json.loads(content), context)
+    finally:
+        lf.flush()
 
-def recommend(forecast,current_cost,budget,current_prompt,evaluations,*,decider=call_mistral):
-    context=build_context(forecast,current_cost,budget,current_prompt,evaluations)
-    decision=validate_decision(decider(context),context)
-    return {'recommendation_id':str(uuid4()),'forecast_id':forecast['forecast_id'],'agent_id':forecast['agent_id'],'created_at':datetime.now(timezone.utc).isoformat(),'cutoff_timestamp':forecast['cutoff_timestamp'],'current_prompt':current_prompt,'target_prompt':'v1' if decision['action']=='ROLLBACK_PROMPT' else None,'status':'PENDING',**decision,'context':context,'projected_cost_usd':context['projected_cost_usd'],'budget_usd':budget}
+
+def recommend(forecast, decision_context, evaluations=None, *, telemetry=None,
+              min_quality_samples=None, decider=call_mistral):
+    context = build_context(
+        forecast, decision_context, evaluations,
+        telemetry=telemetry, min_quality_samples=min_quality_samples,
+    )
+    # Give the decider a copy so even a custom decider cannot change validated inputs.
+    decision = validate_decision(decider(json.loads(json.dumps(context))), context)
+    return {
+        "recommendation_id": str(uuid4()),
+        "forecast_id": forecast["forecast_id"],
+        "agent_id": forecast["agent_id"],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "cutoff_timestamp": forecast["cutoff_timestamp"],
+        "current_prompt": context["decision_context"]["active_prompt_version"],
+        "target_prompt": "V1" if decision["action"] == "ROLLBACK_PROMPT" else None,
+        "status": "PENDING",
+        **decision,
+        "context": context,
+        "predicted_total": context["forecast"]["predicted_total"],
+        "budget_usd_next_10_min": context["decision_context"]["budget_usd_next_10_min"],
+    }
