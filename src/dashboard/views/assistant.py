@@ -37,6 +37,7 @@ st.markdown("""
   /* one column for messages and input */
   .block-container, [data-testid="stBottomBlockContainer"] { max-width: 48rem !important;
       margin: 0 auto; padding-left: 1.5rem !important; padding-right: 1.5rem !important; }
+  .block-container { padding-top: 6.5rem !important; }   /* clear the top tab bar */
   [data-testid="stChatInput"] { border: 2px solid var(--aw-navy) !important;
       box-shadow: 4px 4px 0 var(--aw-sky); background: #fff; }
   [data-testid="stChatInput"]:focus-within { box-shadow: 4px 4px 0 var(--aw-orange); }

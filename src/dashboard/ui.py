@@ -54,6 +54,27 @@ BASE_CSS = f"""
           --aw-orange:{ORANGE}; --aw-ok:{OK}; --aw-warn:{WARN}; --aw-risk:{RISK};
           --aw-unknown:{UNKNOWN}; --aw-pixel:{PIXEL_FONT}; }}
 
+  /* ---------- top tabs: Dashboard | Assistant (st.navigation position="top") */
+  [data-testid="stHeader"] {{ height: 4.6rem; background: #fff; border-bottom: 3px solid var(--aw-navy); }}
+  [data-testid="stHeader"]::after {{ content:""; position:absolute; left:0; right:0; bottom:-9px; height:6px;
+      background: {STRIP}; }}
+  [data-testid="stTopNav"] {{ gap: .9rem; align-items: center; height: 100%; }}
+  [data-testid="stTopNavLinkContainer"] {{ margin: 0 !important; }}
+  [data-testid="stTopNavLink"] {{ height: 3rem; padding: 0 1.5rem !important; gap: .55rem;
+      border: 2px solid var(--aw-navy) !important; border-radius: 0 !important; background: #fff !important;
+      box-shadow: 4px 4px 0 var(--aw-navy); transition: transform .05s, box-shadow .05s; }}
+  [data-testid="stTopNavLink"] span:not([data-testid="stIconMaterial"]) {{ font-family: var(--aw-pixel) !important;
+      font-size: 1.25rem !important; font-weight: 700 !important; }}
+  [data-testid="stTopNavLink"] span {{ color: var(--aw-navy) !important; }}
+  [data-testid="stTopNavLink"] [data-testid="stIconMaterial"] {{ font-size: 1.5rem !important; }}
+  [data-testid="stTopNavLink"]:hover {{ background: var(--aw-sky-tint) !important;
+      box-shadow: 4px 4px 0 var(--aw-sky-deep); }}
+  [data-testid="stTopNavLink"]:active {{ transform: translate(4px,4px); box-shadow: none; }}
+  [data-testid="stTopNavLink"][aria-current="page"] {{ background: var(--aw-orange) !important;
+      box-shadow: 4px 4px 0 var(--aw-navy); }}
+  [data-testid="stTopNavLink"][aria-current="page"] span {{ color: #fff !important; }}
+  [data-testid="stMain"] {{ padding-top: 2.4rem; }}
+
   /* ---------- layout */
   .block-container {{ padding-top: 2rem; padding-bottom: 3rem; }}
   h1, h2, h3, h4, h5 {{ font-family: var(--aw-pixel) !important; letter-spacing: .01em; }}

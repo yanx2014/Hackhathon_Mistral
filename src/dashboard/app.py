@@ -29,7 +29,7 @@ dashboard_page = st.Page(HERE / "views/dashboard.py", title="Dashboard",
 page = st.navigation([
     dashboard_page,
     st.Page(HERE / "views/assistant.py", title="Assistant", icon=":material/forum:"),
-])
+], position="top")   # big tabs in the header (styled in ui.BASE_CSS)
 st.session_state["aw_dashboard_page"] = dashboard_page   # for links from other pages
 ui.inject_css()
 ui.sidebar()
