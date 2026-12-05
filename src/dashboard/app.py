@@ -5,9 +5,10 @@ Run from the repo root:  streamlit run src/dashboard/app.py
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +25,7 @@ try:  # load .env locally if present (never committed)
 except ImportError:
     pass
 
-from src.common.contracts import Action, budget_check  # noqa: E402
+from src.common.contracts import Action  # noqa: E402
 from src.dashboard import backend, sample_data  # noqa: E402
 
 st.set_page_config(page_title="AgentWatch", page_icon="🛰️", layout="wide")
@@ -169,9 +170,8 @@ with st.sidebar:
             st.rerun()
     st.divider()
     budget = st.number_input(
-        "Demo budget (USD)", min_value=0.0, value=0.70, step=0.05, format="%.2f",
-        help="Entered by the operator. Alert when worker spend + next-10-minute forecast exceeds it.")
-    use_p90 = st.toggle("Budget check on P90 (conservative)", value=True)
+        "Next 10 minutes budget (USD)", min_value=0.0, value=0.0 if live else 0.10, step=0.05, format="%.2f",
+        help="Part B compares only the next ten minutes' P50 total against this budget.")
     actor = st.text_input("Operator name (recorded with approvals)", value="operator")
     auto = st.toggle("Auto-refresh every 30 s", value=False)
     if st.button("↻ Refresh data", width="stretch"):
@@ -205,7 +205,8 @@ def dashboard():
     head_r.markdown(
         "<div style='text-align:right;padding-top:1.2rem'>"
         + source_badge(backend.LIVE if live else backend.SAMPLE)
-        + "<span style='color:#6b7280;font-size:.85rem'>controlled workload using real API calls</span>"
+        + ("<span style='color:#6b7280;font-size:.85rem'>controlled workload using real API calls</span>"
+           if live else "<span style='color:#6b7280;font-size:.85rem'>synthetic rehearsal</span>")
         + "</div>", unsafe_allow_html=True)
     if not live:
         st.warning(f"**SAMPLE DATA**, scenario *{sample_data.scenario()}*. Don't present these "
@@ -341,17 +342,14 @@ def dashboard():
     # ================================================================ 4. supervision & impact
     st.markdown("### 4 · Supervision & impact")
     spend = wm.cost_usd if wm else None
-    bc = budget_check(budget, spend, fc, use_p90=use_p90)
-    if bc.at_risk is None:
-        st.warning(f"**Budget check {NA}**: {bc.reason.removeprefix('unavailable: ')}.", icon="⏳")
-    elif bc.at_risk:
-        st.error(f"**Budget alert:** worker spend {usd(bc.spend_usd, 3)} + forecast "
-                 f"{'P90' if use_p90 else 'P50'} {usd(bc.projected_usd - bc.spend_usd, 3)} = "
-                 f"**{usd(bc.projected_usd, 3)}** > budget {usd(budget, 2)}. *{bc.reason}.*",
-                 icon="🚨")
+    if fc is None or budget <= 0:
+        st.warning(f"**Budget check {NA}**: needs a forecast and positive budget.", icon="⏳")
+    elif fc.total_p50 > budget:
+        st.error(f"**Budget alert:** next 10 min P50 {usd(fc.total_p50, 3)} "
+                 f"> budget {usd(budget, 3)}.", icon="🚨")
     else:
-        st.success(f"Within budget: {usd(bc.projected_usd, 3)} projected against "
-                   f"{usd(budget, 2)} ({bc.reason}).", icon="✅")
+        st.success(f"Within budget: next 10 min P50 {usd(fc.total_p50, 3)} "
+                   f"≤ budget {usd(budget, 3)}.", icon="✅")
 
     left, right = st.columns([3, 2], gap="large")
     with left:
@@ -368,6 +366,8 @@ def dashboard():
             blockers = backend.recommendation_blockers(spend, fc, budget)
             if sup.pending:
                 blockers.append("a recommendation is already pending")
+            if sup.paused:
+                blockers.append("the worker is paused")
             ask = st.button("🧠 Ask supervisor (Mistral Large 4)" if live
                             else "🧠 Ask supervisor (SAMPLE decision, no Mistral call)",
                             disabled=bool(blockers), width="stretch")
@@ -376,7 +376,11 @@ def dashboard():
             if ask:
                 try:
                     with st.spinner("Supervisor is deciding…"):
-                        backend.request_recommendation(spend, fc, budget, evals)
+                        backend.request_recommendation(
+                            spend, fc, budget, evals,
+                            recent_cost_usd_per_min=backend.recent_worker_cost(
+                                hist_r.value if hist_r else []),
+                        )
                     st.rerun()
                 except Exception as e:  # noqa: BLE001
                     st.error(f"Supervisor request failed: `{type(e).__name__}: {e}`")
@@ -417,7 +421,7 @@ def dashboard():
                    "accuracy": lambda e: e.accuracy * 100}[metric or "avg cost"]
             vals = [get(e) for e in evs]
             f = go.Figure(go.Bar(
-                x=[e.prompt_version for e in evs], y=[0 if v is None else v for v in vals],
+                x=[e.prompt_version for e in evs], y=vals,
                 marker_color=["#22c55e" if e.prompt_version == "v1" else "#ef4444" for e in evs],
                 text=[NA if v is None else f"{v:,.4g}" for v in vals], textposition="outside"))
             st.plotly_chart(base_layout(f, 240), width="stretch")
@@ -446,8 +450,8 @@ def dashboard():
 
 def _recommendation_card(rec, sup_r):
     ttl = backend.ttl_seconds()
-    age = (datetime.now(timezone.utc) - rec.created_at).total_seconds()
-    left_s = int(ttl - age)
+    remaining = backend.approval_seconds_left(rec.created_at, rec.cutoff_timestamp, ttl=ttl)
+    left_s = max(0, math.ceil(remaining))
     with st.container(border=True):
         head = (badge(rec.action.value, f"act-{rec.action.value}")
                 + badge(rec.status, f"st-{rec.status}"))
@@ -456,7 +460,8 @@ def _recommendation_card(rec, sup_r):
         st.markdown(head + "&nbsp;" + source_badge(sup_r), unsafe_allow_html=True)
         st.markdown(f"> {rec.reason}")
         meta = (f"`{rec.recommendation_id[:8]}` · forecast `{rec.forecast_id[:12]}` · "
-                f"projected {usd(rec.projected_cost_usd, 3)} vs budget {usd(rec.budget_usd, 2)} · "
+                f"next 10 min P50 {usd(getattr(rec, 'predicted_total', None), 3)} "
+                f"vs budget {usd(getattr(rec, 'budget_usd_next_10_min', None), 3)} · "
                 f"{rec.created_at:%H:%M:%S} UTC")
         if rec.trace_url:
             meta += f" · [supervisor trace ↗]({rec.trace_url})"
@@ -469,7 +474,7 @@ def _recommendation_card(rec, sup_r):
             st.warning("This recommendation has expired (forecast too old). Ask the supervisor again.")
         b1, b2, _ = st.columns([1, 1, 2])
         if b1.button(f"✅ Approve {rec.action.value}", type="primary", width="stretch",
-                     key=f"ap-{rec.recommendation_id}"):
+                     key=f"ap-{rec.recommendation_id}", disabled=remaining <= 0):
             _decide(rec.recommendation_id, True)
         if b2.button("✖ Reject", width="stretch", key=f"rj-{rec.recommendation_id}"):
             _decide(rec.recommendation_id, False)
