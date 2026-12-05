@@ -1,0 +1,72 @@
+[
+  {
+    "id": "T001",
+    "text": "I was charged twice for the same monthly subscription.",
+    "expected_category": "billing",
+    "expected_priority": "medium",
+    "expected_route": "billing_team"
+  },
+  {
+    "id": "T002",
+    "text": "I cannot sign in after resetting my password.",
+    "expected_category": "account_access",
+    "expected_priority": "high",
+    "expected_route": "identity_team"
+  },
+  {
+    "id": "T003",
+    "text": "The dashboard has been completely unavailable for our whole company.",
+    "expected_category": "service_outage",
+    "expected_priority": "critical",
+    "expected_route": "incident_team"
+  },
+  {
+    "id": "T004",
+    "text": "Please cancel my plan before the next renewal.",
+    "expected_category": "subscription",
+    "expected_priority": "medium",
+    "expected_route": "retention_team"
+  },
+  {
+    "id": "T005",
+    "text": "How can I export last month's analytics to CSV?",
+    "expected_category": "product_help",
+    "expected_priority": "low",
+    "expected_route": "support_team"
+  },
+  {
+    "id": "T006",
+    "text": "A person who left our company still appears to have administrator access.",
+    "expected_category": "security",
+    "expected_priority": "critical",
+    "expected_route": "security_team"
+  },
+  {
+    "id": "T007",
+    "text": "My invoice has the wrong company address.",
+    "expected_category": "billing",
+    "expected_priority": "medium",
+    "expected_route": "billing_team"
+  },
+  {
+    "id": "T008",
+    "text": "The API works but responses have become very slow today.",
+    "expected_category": "performance",
+    "expected_priority": "high",
+    "expected_route": "engineering_team"
+  },
+  {
+    "id": "T009",
+    "text": "I would like to add ten new seats to our account.",
+    "expected_category": "subscription",
+    "expected_priority": "low",
+    "expected_route": "sales_team"
+  },
+  {
+    "id": "T010",
+    "text": "Files uploaded this morning are missing from the workspace.",
+    "expected_category": "data_issue",
+    "expected_priority": "high",
+    "expected_route": "engineering_team"
+  }
+]
