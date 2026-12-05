@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import os
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from statistics import mean
 from typing import Any, Callable, Generic, Optional, TypeVar
 
 from src.common.contracts import (
@@ -74,6 +76,9 @@ _CH_REASON = ""
 def clickhouse():
     """Cached ClickHouse client, or None if not configured (reason in _CH_REASON)."""
     global _CH, _CH_REASON
+    if os.getenv("AGENTWATCH_FORCE_SAMPLE") == "1":
+        _CH_REASON = "SAMPLE mode explicitly selected; no live services used"
+        return None
     if _CH is not None:
         return _CH
     opener = _resolve("connections", "open_clickhouse")
@@ -307,12 +312,12 @@ def get_recent_traces(limit: int = 8) -> Result[list[dict]]:
 
 # --------------------------------------------------------------------------- block 4: impact (D)
 def get_prompt_evals() -> Result[list[PromptEval]]:
-    fn = _resolve("evaluate", "get_prompt_evals")
-    if fn is None:
-        if is_live():
-            return Result([], LIVE, "Part D evaluation (src/worker/evaluate.py) not connected yet")
+    if not is_live():
         return Result(sample_data.prompt_evals(), SAMPLE,
                       "Part D evaluation not connected" if sample_data.scenario() == "current" else "")
+    fn = _resolve("evaluate", "get_prompt_evals")
+    if fn is None:
+        return Result([], LIVE, "Part D evaluation (src/worker/evaluate.py) not connected yet")
     return Result([PromptEval.model_validate(e) for e in fn()], LIVE)
 
 
@@ -367,72 +372,110 @@ def get_supervision() -> Result[Optional[SupervisionState]]:
          for e in events if e["status"] in ("EXECUTED", "REJECTED")),
         key=lambda a: a.timestamp)
     pending = next((r for r in reversed(recs) if r.status == "PENDING"), None)
-    state = SupervisionState(agent_id=AGENT_ID, active_prompt=w["prompt"], paused=bool(w["paused"]),
+    state = SupervisionState(agent_id=AGENT_ID, active_prompt=w["prompt"].upper(), paused=bool(w["paused"]),
                              pending=pending, latest=recs[-1] if recs else None, decisions=decisions)
     return Result(state, LIVE if is_live() else SAMPLE,
                   "" if is_live() else "Part B controls on a sample state DB")
 
 
-def recommendation_blockers(forecast: Optional[Forecast], budget_usd_next_10_min: float) -> list[str]:
+def _quality_policy(live: bool) -> tuple[float, int | None]:
+    if not live:
+        # Explicit demo-only policy for the labelled ten-ticket fixture.
+        return 0.9, 10
+    try:
+        floor = float(os.environ["AGENTWATCH_QUALITY_MINIMUM"])
+        raw_n = os.getenv("AGENTWATCH_MIN_QUALITY_SAMPLES")
+        n = int(raw_n) if raw_n else None
+        if not 0 <= floor <= 1 or (n is not None and n < 1):
+            raise ValueError
+    except (KeyError, ValueError):
+        raise ValueError("Set AGENTWATCH_QUALITY_MINIMUM in [0,1] and, optionally, "
+                         "AGENTWATCH_MIN_QUALITY_SAMPLES to a positive integer") from None
+    return floor, n
+
+
+def recent_worker_cost(history: list[HistoryPoint]) -> float | None:
+    """Mean of known USD/min values among the latest five time buckets."""
+    recent = sorted(history, key=lambda point: point.minute_utc)[-5:]
+    known = [point.cost_usd for point in recent if point.cost_usd is not None]
+    return mean(known) if known else None
+
+
+def approval_seconds_left(created_at: datetime | None, cutoff: datetime, *, ttl: int) -> float:
+    now = _utcnow()
+    created_at = created_at or now
+    ages = [(now - _utc(t)).total_seconds() for t in (created_at, cutoff)]
+    return -1 if min(ages) < 0 else ttl - max(ages)
+
+
+def recommendation_blockers(spend_usd: Optional[float], forecast: Optional[Forecast],
+                            budget_usd: float) -> list[str]:
     """Why the supervisor can't be asked right now (empty list = ready)."""
     why = []
     if _resolve("supervisor", "recommend") is None:
         why.append("Part B supervisor not found")
+    if spend_usd is None:
+        why.append("worker spend is unavailable (no priced worker calls)")
     if forecast is None:
         why.append("no forecast available")
-    if budget_usd_next_10_min <= 0:
-        why.append("budget must be positive")
+    if not math.isfinite(budget_usd) or budget_usd <= 0:
+        why.append("budget must be finite and positive")
     if is_live():
-        if forecast is not None and forecast.source != "langfuse":
-            why.append("forecast is not from real traces")
+        if forecast is not None:
+            if forecast.source != "langfuse":
+                why.append("forecast is not from real traces")
+            elif approval_seconds_left(None, forecast.cutoff_utc, ttl=ttl_seconds()) <= 0:
+                why.append("forecast cutoff must have started and be less than the approval TTL old")
         if not os.getenv("MISTRAL_API_KEY"):
             why.append("MISTRAL_API_KEY not set")
+        try:
+            _quality_policy(True)
+        except ValueError as exc:
+            why.append(str(exc))
     return why
 
 
-def _min_quality_samples() -> Optional[int]:
-    """B leaves rollback disabled until the team agrees a sample threshold.
-    Live: AGENTWATCH_MIN_QUALITY_SAMPLES (unset = None). SAMPLE: demo-only threshold."""
-    raw = os.getenv("AGENTWATCH_MIN_QUALITY_SAMPLES")
-    if raw:
-        return int(raw)
-    return None if is_live() else sample_data.DEMO_MIN_QUALITY_SAMPLES
-
-
-def decision_context(active_prompt: str, budget_usd_next_10_min: float,
-                     history: list[HistoryPoint], evals: list[PromptEval]) -> dict:
-    """Part B's seven-field decision context. Unknown numbers stay None."""
-    known = [p.cost_usd for p in history if p.cost_usd is not None][-5:]
-    active = next((e for e in evals if e.prompt_version.upper() == active_prompt.upper()), None)
-    return {
-        "agent_id": AGENT_ID,
-        "active_prompt_version": active_prompt.upper(),
-        "budget_usd_next_10_min": budget_usd_next_10_min,
-        "recent_actual_cost_usd_per_min": sum(known) / len(known) if known else None,
-        "quality_accuracy": active.accuracy if active and active.tickets else None,
-        "quality_sample_size": active.tickets if active else 0,
-        "quality_minimum": float(os.getenv("AGENTWATCH_QUALITY_MINIMUM", "0.9")),
-    }
-
-
-def request_recommendation(forecast: Forecast, budget_usd_next_10_min: float,
-                           history: list[HistoryPoint], evals: list[PromptEval]) -> Recommendation:
-    """Ask B's supervisor (Mistral Large 4 when live) and register the result as PENDING."""
+def request_recommendation(spend_usd: float, forecast: Forecast, budget_usd: float,
+                           evals: list[PromptEval], *,
+                           recent_cost_usd_per_min: float | None = None) -> Recommendation:
+    """Ask B using its separate decision context and register PENDING only."""
+    blockers = recommendation_blockers(spend_usd, forecast, budget_usd)
+    if blockers:
+        raise ValueError("; ".join(blockers))
+    live = is_live()
     recommend = _resolve("supervisor", "recommend")
     c = controls()
-    current = c.get_worker(AGENT_ID)["prompt"]
-    if is_live():
+    worker = c.get_worker(AGENT_ID)
+    if worker["paused"]:
+        raise ValueError("Worker is paused")
+    current = worker["prompt"].upper()
+    floor, min_samples = _quality_policy(live)
+    current_eval = next((e for e in evals if e.prompt_version.strip().upper() == current
+                         and e.tickets > 0), None)
+    decision_context = {
+        "agent_id": AGENT_ID,
+        "active_prompt_version": current,
+        "budget_usd_next_10_min": budget_usd,
+        "recent_actual_cost_usd_per_min": recent_cost_usd_per_min,
+        "quality_accuracy": current_eval.accuracy if current_eval else None,
+        "quality_sample_size": current_eval.tickets if current_eval else 0,
+        "quality_minimum": floor,
+    }
+    kwargs = {"min_quality_samples": min_samples}
+    if live:
         load_b = _resolve("forecast_adapter", "load_part_b_forecast")
         forecast_b = load_b(clickhouse(), forecast.forecast_id)
-        kwargs = {}                                   # real Mistral call (B's default decider)
+        # Recheck the authoritative persisted cutoff immediately before calling B.
+        cutoff = datetime.fromisoformat(forecast_b["cutoff_timestamp"])
+        if approval_seconds_left(None, cutoff, ttl=ttl_seconds()) <= 0:
+            raise ValueError("Persisted forecast cutoff is future or expired")
     else:
         to_b = _resolve("forecast_adapter", "to_part_b_forecast")
         forecast_b = to_b(forecast.model_dump(mode="json"))
-        # Sample forecasts are made "now" so B's 120 s freshness check passes.
+        # Only the existing SAMPLE simulation uses a synthetic current cutoff.
         forecast_b["cutoff_timestamp"] = _utcnow().isoformat()
-        kwargs = {"decider": sample_data.sample_decider}
-    rec = recommend(forecast_b, decision_context(current, budget_usd_next_10_min, history, evals),
-                    to_b_evaluations(evals), min_quality_samples=_min_quality_samples(), **kwargs)
+        kwargs["decider"] = sample_data.sample_decider
+    rec = recommend(forecast_b, decision_context, evaluations=to_b_evaluations(evals), **kwargs)
     c.register(rec)
     return Recommendation.model_validate(rec)
 

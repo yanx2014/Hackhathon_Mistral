@@ -175,12 +175,12 @@ def to_b_evaluations(evals: list[PromptEval]) -> dict:
     """Part B's `evaluations` dict. Missing numbers are left out, never sent as 0."""
     out: dict = {}
     for e in evals:
-        v = e.prompt_version.lower()
-        if v in ("v1", "v2"):
+        version = e.prompt_version.strip().lower()
+        if version in ("v1", "v2"):
             if e.tickets:
-                out[f"accuracy_{v}"] = e.accuracy
+                out[f"accuracy_{version}"] = e.accuracy
             if e.avg_cost_usd is not None:
-                out[f"avg_cost_{v}"] = e.avg_cost_usd
+                out[f"avg_cost_{version}"] = e.avg_cost_usd
     return out
 
 

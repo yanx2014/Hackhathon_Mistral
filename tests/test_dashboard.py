@@ -66,7 +66,7 @@ class ContractTests(unittest.TestCase):
 
     def test_b_evaluations_omit_missing_numbers(self):
         out = to_b_evaluations([
-            PromptEval(prompt_version="v1", tickets=10, correct=9, avg_cost_usd=None),
+            PromptEval(prompt_version="V1", tickets=10, correct=9, avg_cost_usd=None),
             PromptEval(prompt_version="v2", tickets=10, correct=8, avg_cost_usd=0.01)])
         self.assertEqual(out, {"accuracy_v1": 0.9, "accuracy_v2": 0.8, "avg_cost_v2": 0.01})
 
@@ -145,10 +145,10 @@ class SupervisionTests(unittest.TestCase):
         self.p.stop()
 
     def _ask(self, budget=0.10):
+        wm = backend.get_worker_metrics().value
         fc = backend.get_latest_forecast().value
-        self.assertGreater(fc.total_p50, budget, "sample forecast should be over this budget")
-        self.assertEqual(backend.recommendation_blockers(fc, budget), [])
-        return backend.request_recommendation(fc, budget, backend.get_cost_history().value,
+        self.assertEqual(backend.recommendation_blockers(wm.cost_usd, fc, budget), [])
+        return backend.request_recommendation(wm.cost_usd, fc, budget,
                                               backend.get_prompt_evals().value)
 
     def test_ask_approve_once(self):
@@ -169,13 +169,38 @@ class SupervisionTests(unittest.TestCase):
         self.assertEqual(backend.decide(rec.recommendation_id, False, "tester"), "REJECTED")
         self.assertEqual(backend.get_supervision().value.active_prompt, "V2")
 
+    def test_context_is_exact_and_missing_recent_cost_is_not_zero(self):
+        rec = self._ask()
+        self.assertEqual(rec.context["decision_context"], {
+            "agent_id": "support-agent",
+            "active_prompt_version": "V2",
+            "budget_usd_next_10_min": 0.10,
+            "recent_actual_cost_usd_per_min": None,
+            "quality_accuracy": 1.0,
+            "quality_sample_size": 10,
+            "quality_minimum": 0.9,
+        })
+        self.assertEqual(rec.context["min_quality_samples"], 10)
+
+    def test_budget_boundary_uses_p50_only_not_past_spend(self):
+        fc = backend.get_latest_forecast().value
+        rec = self._ask(budget=fc.total_p50)
+        self.assertFalse(rec.context["budget_at_risk"])
+        self.assertEqual(rec.action.value, "KEEP")
+
+    def test_missing_spend_blocks_direct_request(self):
+        fc = backend.get_latest_forecast().value
+        with self.assertRaisesRegex(ValueError, "worker spend is unavailable"):
+            backend.request_recommendation(None, fc, 0.10, [])
+        self.assertIsNone(backend.get_supervision().value.pending)
+
     def test_current_scenario_blocks_supervisor(self):
         sample_data.set_scenario("current")
         wm = backend.get_worker_metrics().value
         self.assertIsNone(wm.cost_usd)
         self.assertGreater(wm.unattributed_count, 0)
-        blockers = backend.recommendation_blockers(backend.get_latest_forecast().value, 1)
-        self.assertIn("no forecast available", blockers)
+        blockers = backend.recommendation_blockers(wm.cost_usd, backend.get_latest_forecast().value, 1)
+        self.assertTrue(any("unavailable" in b for b in blockers))
 
 
 class AppSmokeTest(unittest.TestCase):
@@ -218,6 +243,50 @@ class AppSmokeTest(unittest.TestCase):
         self.assertFalse(at.exception, [e.value for e in at.exception])
         self.assertEqual({m.label: m.value for m in at.metric}["Active prompt"], "V1")
         self.assertFalse([b for b in at.button if b.label.startswith("✅")], "no approve after decision")
+
+
+    def test_demo_scenario_ask_and_reject(self):
+        at = self._run("demo")
+        at.sidebar.number_input[0].set_value(0.10).run()
+        next(b for b in at.button if b.label.startswith("🧠")).click().run()
+        next(b for b in at.button if b.label.startswith("✖ Reject")).click().run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        self.assertEqual({m.label: m.value for m in at.metric}["Active prompt"], "V2")
+        self.assertFalse([b for b in at.button if b.label.startswith("✅")])
+
+
+class DecisionInputTests(unittest.TestCase):
+    def test_explicit_sample_mode_does_not_open_live_connection_or_read_d(self):
+        with mock.patch.dict("os.environ", {"AGENTWATCH_FORCE_SAMPLE": "1"}), \
+             mock.patch.object(backend, "_resolve") as resolve:
+            self.assertFalse(backend.is_live())
+            self.assertEqual(backend.get_prompt_evals().source, backend.SAMPLE)
+            resolve.assert_not_called()
+
+    def test_recent_cost_excludes_missing_values(self):
+        from src.common.contracts import HistoryPoint
+        now = datetime.now(timezone.utc)
+        h = [HistoryPoint(minute_utc=now + timedelta(minutes=i), cost_usd=v)
+             for i, v in enumerate([99, None, 0.002, None, 0.004, None])]
+        self.assertAlmostEqual(backend.recent_worker_cost(h), 0.003)
+        self.assertIsNone(backend.recent_worker_cost([h[1], h[3]]))
+
+    def test_live_forecast_must_be_fresh_before_supervisor_call(self):
+        now = datetime.now(timezone.utc)
+        fc = Forecast.model_validate(FIXTURE).model_copy(update={"source": "langfuse"})
+        with mock.patch.object(backend, "is_live", return_value=True), \
+             mock.patch.object(backend, "_utcnow", return_value=now), \
+             mock.patch.object(backend, "ttl_seconds", return_value=120), \
+             mock.patch.dict("os.environ", {"AGENTWATCH_QUALITY_MINIMUM": "0.9",
+                                           "MISTRAL_API_KEY": "unused-test-placeholder"}):
+            self.assertEqual(backend.recommendation_blockers(
+                0.01, fc.model_copy(update={"cutoff_utc": now - timedelta(seconds=119)}), 0.10), [])
+            for offset in (-121, 1):
+                bad = fc.model_copy(update={"cutoff_utc": now + timedelta(seconds=offset)})
+                with self.assertRaisesRegex(ValueError, "forecast cutoff"):
+                    backend.request_recommendation(0.01, bad, 0.10, [])
+            self.assertLess(backend.approval_seconds_left(
+                now, now - timedelta(seconds=121), ttl=120), 0)
 
 
 if __name__ == "__main__":
