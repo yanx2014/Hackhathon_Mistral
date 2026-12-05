@@ -39,13 +39,13 @@ Real Mistral + Langfuse run:
 
 Security, billing disputes and account changes receive immediate guidance on the appropriate official channel.
 
-Run all unit tests and the 10-case deterministic evaluation:
+Run all unit tests and the 14-case deterministic evaluation:
 
 ```powershell
 .\scripts\Test-AgentWatch.ps1
 ```
 
-Run a live 10-case evaluation only when you accept API usage and cost:
+Run a live 14-case evaluation only when you accept API usage and cost:
 
 ```powershell
 .\scripts\Test-AgentWatch.ps1 -EvaluationMode live

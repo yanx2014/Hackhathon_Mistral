@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "organization": "AgentWatch Demo SaaS",
   "description": "Fictional support policies for the AgentWatch hackathon worker. Not real commercial or legal terms.",
   "language": "en",
@@ -189,7 +189,12 @@
         "compromised",
         "unknown login",
         "suspicious login",
-        "access i did not recognize"
+        "access i did not recognize",
+        "unrecognized access",
+        "unrecognised access",
+        "don't recognize already has access",
+        "without permission",
+        "without authorization"
       ]
     },
     {
@@ -206,6 +211,172 @@
         "enterprise pricing",
         "sales quote",
         "business plan"
+      ]
+    },
+    {
+      "id": "m365_internal_workspace_access",
+      "category": "microsoft_365",
+      "intent": "internal_workspace_access",
+      "priority": "medium",
+      "routing_destination": "workspace_owner",
+      "policy": "Ask the workspace owner to review the employee's business need and minimum required role through the internal access request process. Only an authorized owner can grant access.",
+      "sample_ticket": "An employee needs access to a SharePoint site.",
+      "customer_guidance": "Ask the workspace owner to review the employee's business need and minimum required role through the internal access request process. Only an authorized owner can grant access.",
+      "match_phrases": [
+        "employee access",
+        "internal access"
+      ],
+      "match_groups": [
+        [
+          "sharepoint",
+          "workspace",
+          "team site",
+          "teams",
+          "team space"
+        ],
+        [
+          "access",
+          "join",
+          "open",
+          "permission",
+          "permissions",
+          "add",
+          "invite",
+          "admit"
+        ],
+        [
+          "employee",
+          "internal",
+          "colleague",
+          "coworkers",
+          "coworker",
+          "co-worker",
+          "my team",
+          "our team",
+          "just joined",
+          "staff",
+          "teammate",
+          "new hire",
+          "myself"
+        ]
+      ]
+    },
+    {
+      "id": "m365_external_guest_access",
+      "category": "microsoft_365",
+      "intent": "external_guest_access",
+      "priority": "high",
+      "routing_destination": "external_collaboration_team",
+      "policy": "Ask the internal sponsor to submit a guest access request through the approved external collaboration process. The site owner must review the guest's role, sharing policy and access duration before issuing an invitation.",
+      "sample_ticket": "A vendor needs guest access to our SharePoint site.",
+      "customer_guidance": "Ask the internal sponsor to submit a guest access request through the approved external collaboration process. The site owner must review the guest's role, sharing policy and access duration before issuing an invitation.",
+      "match_phrases": [
+        "guest access",
+        "external sharing"
+      ],
+      "match_groups": [
+        [
+          "sharepoint",
+          "workspace",
+          "team site",
+          "teams",
+          "team space"
+        ],
+        [
+          "access",
+          "join",
+          "open",
+          "permission",
+          "permissions",
+          "add",
+          "invite",
+          "share",
+          "sharing",
+          "invitation"
+        ],
+        [
+          "external",
+          "guests",
+          "guest",
+          "partner",
+          "vendors",
+          "vendor",
+          "contractor",
+          "client",
+          "outside",
+          "supplier"
+        ]
+      ]
+    },
+    {
+      "id": "m365_teams_meeting",
+      "category": "microsoft_365",
+      "intent": "teams_meeting_support",
+      "priority": "medium",
+      "routing_destination": "collaboration_support",
+      "policy": "Open the invitation in the Teams web client to check whether the issue is specific to the desktop app. For audio or video, check the selected devices. For recording or admission, ask the meeting organizer to check the meeting options and policy.",
+      "sample_ticket": "I cannot join a Microsoft Teams meeting.",
+      "customer_guidance": "Open the invitation in the Teams web client to check whether the issue is specific to the desktop app. For audio or video, check the selected devices. For recording or admission, ask the meeting organizer to check the meeting options and policy.",
+      "match_phrases": [
+        "teams meeting",
+        "teams call"
+      ],
+      "match_groups": [
+        [
+          "teams",
+          "msteams"
+        ],
+        [
+          "meeting",
+          "meetings",
+          "call",
+          "record",
+          "recording",
+          "microphone",
+          "camera",
+          "lobby",
+          "audio",
+          "video"
+        ]
+      ]
+    },
+    {
+      "id": "m365_onedrive_sync",
+      "category": "microsoft_365",
+      "intent": "onedrive_sync",
+      "priority": "medium",
+      "routing_destination": "workplace_it",
+      "policy": "Check the OneDrive sync icon for a paused state or error, then compare the affected file with its copy in OneDrive on the web. Keep local changes intact. If the copies still differ, contact workplace IT with the error code.",
+      "sample_ticket": "OneDrive is not syncing files between my computers.",
+      "customer_guidance": "Check the OneDrive sync icon for a paused state or error, then compare the affected file with its copy in OneDrive on the web. Keep local changes intact. If the copies still differ, contact workplace IT with the error code.",
+      "match_phrases": [
+        "onedrive sync",
+        "onedrive is not syncing"
+      ],
+      "match_groups": [
+        [
+          "onedrive",
+          "one drive"
+        ],
+        [
+          "sync",
+          "syncing",
+          "synchronizing",
+          "synchronising",
+          "stuck",
+          "updating",
+          "updates",
+          "upload",
+          "uploading",
+          "outdated",
+          "old versions",
+          "old version",
+          "different copies",
+          "missing",
+          "out of date",
+          "not showing",
+          "not appearing"
+        ]
       ]
     }
   ]

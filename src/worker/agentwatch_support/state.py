@@ -32,6 +32,9 @@ class SupportState(TypedDict, total=False):
     ticket_text: str
     mode: str
     auto_approve: bool
+    awaiting_recipient: bool
+    classified_policy: str | None
+    documentation: dict[str, Any]
     current_step: dict[str, Any]
     search_results: list[dict[str, Any]]
     evidence: list[dict[str, Any]]

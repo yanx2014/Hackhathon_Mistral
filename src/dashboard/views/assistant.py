@@ -108,6 +108,11 @@ st.markdown("""
 
 WHO = f'<div class="aw-who">{ui.aw_mark(3)} AgentWatch</div>'
 
+if st.radio("Assistant mode", ("Monitoring", "Customer support"), horizontal=True) == "Customer support":
+    from src.dashboard.support_chat import render
+    render()
+    st.stop()
+
 chat: list[dict] = st.session_state.setdefault("aw_chat", [])
 store = ChatStore()
 budget = ui.settings().budget

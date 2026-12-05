@@ -20,11 +20,11 @@ def control_enabled():
     return "AGENTWATCH_STATE_DB" in os.environ
 
 
-def approved_prompt():
+def approved_prompt(path=None):
     """Return one immutable turn-start snapshot, or None in standalone mode."""
-    if not control_enabled():
+    raw_path = os.getenv("AGENTWATCH_STATE_DB") if path is None else str(path)
+    if raw_path is None:
         return None
-    raw_path = os.environ["AGENTWATCH_STATE_DB"]
     if not raw_path.strip():
         raise WorkerControlUnavailable("Configure AGENTWATCH_STATE_DB with the supervisor SQLite path.")
     try:

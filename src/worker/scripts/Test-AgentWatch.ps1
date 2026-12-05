@@ -15,7 +15,7 @@ if (-not (Test-Path $Python)) {
 }
 
 if ($ClickHouseIntegration) { $env:AGENTWATCH_CLICKHOUSE_INTEGRATION = "1" }
-& $Python -m pytest -q
+& $Python -m pytest -q tests
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Python evaluate_agent.py --mode $EvaluationMode --output "evaluation_results.$EvaluationMode.json"
 exit $LASTEXITCODE

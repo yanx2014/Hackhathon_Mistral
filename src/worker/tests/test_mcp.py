@@ -31,10 +31,13 @@ async def call(client, name, **args):
 def test_policy_mcp(tmp_path):
     async def scenario():
         async with connect("policies", tmp_path) as c:
-            assert {t.name for t in (await c.list_tools()).tools} == {"search_policies", "lookup_policy"}
+            assert {t.name for t in (await c.list_tools()).tools} == {"search_policies", "lookup_policy", "classify_request", "search_microsoft_learn"}
+            match = await call(c, "classify_request", query="Our vendor needs access to a SharePoint site")
+            assert match["policy_id"] == "m365_external_guest_access"
+            assert (await c.call_tool("search_microsoft_learn", {"policy_id": "billing_invoice"})).isError
             resource, = (await c.list_resources()).resources
             catalog = json.loads((await c.read_resource(resource.uri)).contents[0].text)
-            assert len(catalog["policies"]) == 10
+            assert len(catalog["policies"]) == 14
             hits = (await call(c, "search_policies", query="I was billed twice"))["result"]
             policy = await call(c, "lookup_policy", policy_id=hits[0]["policy_id"])
             assert policy["policy_id"] == "billing_double_charge" and policy["customer_guidance"]

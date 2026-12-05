@@ -31,7 +31,7 @@ def after_model(state: dict[str, Any], usage: dict[str, int]) -> dict[str, Any]:
 
 
 def before_tool(state: dict[str, Any], tool_name: str) -> None:
-    if tool_name not in ALLOWED_TOOLS:
+    if tool_name not in ALLOWED_TOOLS and tool_name != "search_microsoft_learn":
         raise ValueError(f"Blocked non-allowlisted tool: {tool_name}")
     if state.get("tool_calls", 0) >= SETTINGS.max_tool_calls:
         raise RuntimeError("Tool-call budget exhausted")
