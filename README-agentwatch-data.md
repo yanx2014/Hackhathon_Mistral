@@ -31,6 +31,12 @@ backtest(ch, forecast, *, as_of_utc, database=None, complete_through_utc=None)
 
 A kit adapter is a callable `predictor(values, horizon)` returning finite, ordered `p10/p50/p90` arrays. Pass its exact model provenance. A Pydantic contract can be attached with `make_forecast=Forecast.model_validate` once C's schema is published and reviewed. If calling backtest with a validated model, pass `model_dump(mode="json")`. Structured not-ready errors are `ForecastNotReady.as_dict()`, including inadequate known history and no eligible holdout. Forecast targets use **minute starts** from cutoff inclusive, for ten consecutive minutes. Baseline is the average of known costs among the five preceding minute buckets; baseline sample count is carried with the output.
 
+### Explicit B/C JSON adapter
+
+`python -m forecast_adapter forecast.local.json` validates and emits the wire fields agreed in issue #1: metric, unit, source, UTC cutoff and ten minute starts, p10/p50/p90, model revision and input-window metadata. The adapter preserves the saved forecast ID and distinguishes `langfuse` from `fixture`. It never persists an additional row. Use this adapter output in B/C and keep the original file for the backtest. The real payload belongs in the team’s private workspace, not this public repository.
+
+Python: `adapt_forecast(payload)`. When C’s actual Pydantic `contracts.Forecast` is published, test explicitly with `adapt_forecast(payload, contract=Forecast)` or `python -m forecast_adapter forecast.local.json --validate-contract`. No competing contract file; no claim that C’s unpublished type has been exercised.
+
 ## Prospective 10-minute worker proof
 
 1. Run overlapping syncs from the indexed team project, using UTC bounds and polling provider where allowed. Example command shape: `python -m agentwatch_run sync --from-utc "$HISTORY_START_UTC" --to-utc "$HISTORY_END_UTC"`. Keep the workload and prompts fixed during the holdout; one real worker cost generation per minute makes the counts interpretable. Wait for usage/cost and flush at D. The ingest cutoff uses observation start time, so allow overlap to acquire updates. Never treat a slow exporter as idle.
