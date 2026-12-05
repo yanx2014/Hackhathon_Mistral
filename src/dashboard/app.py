@@ -1,19 +1,31 @@
 """AgentWatch dashboard: one screen that tells the whole story.
 
-Run:  streamlit run app.py
+Run from the repo root:  streamlit run src/dashboard/app.py
 Flow: real traces -> forecast spend -> recommendation -> human approval -> measured result.
 """
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta
+import sys
+from datetime import timedelta
+from pathlib import Path
 
-import pandas as pd
-import plotly.graph_objects as go
-import streamlit as st
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-import backend
-from contracts import Action
+import pandas as pd  # noqa: E402
+import plotly.graph_objects as go  # noqa: E402
+import streamlit as st  # noqa: E402
+
+try:  # load .env locally if present (never committed)
+    from dotenv import load_dotenv  # noqa: E402
+    load_dotenv(ROOT / ".env")
+except ImportError:
+    pass
+
+from src.common.contracts import Action  # noqa: E402
+from src.dashboard import backend  # noqa: E402
 
 st.set_page_config(page_title="AgentWatch", page_icon="🛰️", layout="wide")
 
@@ -29,8 +41,9 @@ st.markdown(
     <style>
       .badge {display:inline-block;padding:2px 10px;border-radius:999px;font-weight:600;
               font-size:0.8rem;letter-spacing:.03em;margin-right:6px}
-      .live   {background:#dcfce7;color:#166534}
-      .sample {background:#fef3c7;color:#92400e}
+      .live    {background:#dcfce7;color:#166534}
+      .sample  {background:#fef3c7;color:#92400e}
+      .fixture {background:#e0f2fe;color:#075985}
       .act-ROLLBACK_PROMPT {background:#ffedd5;color:#9a3412}
       .act-PAUSE {background:#fee2e2;color:#991b1b}
       .act-KEEP  {background:#e0e7ff;color:#3730a3}
@@ -46,8 +59,13 @@ def badge(text: str, cls: str) -> str:
     return f'<span class="badge {cls}">{text}</span>'
 
 
-def source_badge(source: str) -> str:
-    return badge("LIVE", "live") if source == backend.LIVE else badge("SAMPLE DATA", "sample")
+def source_badge(r) -> str:
+    """Badge for a backend.Result (or a bare source string)."""
+    source = getattr(r, "source", r)
+    if source == backend.LIVE:
+        return badge("LIVE", "live")
+    note = getattr(r, "note", "")
+    return f'<span title="{note}">{badge("SAMPLE DATA", "sample")}</span>'
 
 
 def load(label: str, fn, *args):
@@ -80,13 +98,16 @@ def cached_evals():
 
 
 def fmt_usd(x: float | None, digits: int = 4) -> str:
-    return "unknown" if x is None else f"${x:,.{digits}f}"
+    return "unknown" if x is None or x != x else f"${x:,.{digits}f}"
 
 
 def version_segments(df: pd.DataFrame):
     """Contiguous runs of the same prompt version -> (start, end, version)."""
+    versions = df["prompt_version"].ffill()
     segs, start, cur = [], None, None
-    for t, v in zip(df["minute"], df["prompt_version"]):
+    for t, v in zip(df["minute"], versions):
+        if v is None or v != v:
+            continue
         if v != cur:
             if cur is not None:
                 segs.append((start, t, cur))
@@ -112,11 +133,26 @@ def mark_approvals(fig: go.Figure, history):
                                yanchor="bottom")
 
 
+def add_band(fig: go.Figure, x, lo, hi, name="p10–p90"):
+    fig.add_trace(go.Scatter(x=x, y=hi, line=dict(width=0), showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=x, y=lo, fill="tonexty", fillcolor=COLORS["band"],
+                             line=dict(width=0), name=name))
+
+
 def base_layout(fig: go.Figure, height: int = 340, ytitle: str = ""):
     fig.update_layout(height=height, margin=dict(l=10, r=10, t=30, b=10),
                       legend=dict(orientation="h", y=-0.18), yaxis_title=ytitle,
                       hovermode="x unified")
     return fig
+
+
+def provenance(fc) -> str:
+    w = fc.input_window
+    src = badge("FIXTURE", "fixture") if fc.source == "fixture" else badge("LANGFUSE", "live")
+    return (f"Forecast `{fc.forecast_id[:12]}` · `{fc.model_name}`@`{fc.model_revision[:8]}` · "
+            f"{src} · input {w.observed_minutes}/{w.minutes} min known "
+            f"({w.missing_minutes} missing) · baseline n={w.baseline.n} · "
+            f"made {fc.created_at_utc:%H:%M} UTC")
 
 
 # --------------------------------------------------------------------------- sidebar
@@ -125,7 +161,7 @@ with st.sidebar:
     st.caption("Track 5 · Agents watching agents")
     budget = st.number_input(
         "Demo budget (USD)", min_value=0.0, value=0.70, step=0.05, format="%.2f",
-        help="Entered by the operator. The warning fires when current spend + the "
+        help="Entered by the operator. The warning fires when recorded spend + the "
              "next-10-minute forecast exceeds it.",
     )
     use_p90 = st.toggle("Warn on p90 (conservative)", value=True,
@@ -148,8 +184,8 @@ def dashboard():
     active_r = load("Active prompt version", backend.get_active_prompt_version)
     history_r = load("Action history", backend.get_action_history)
 
-    sources = [r.source for r in (minutes_r, forecast_r, active_r, history_r) if r]
-    any_sample = backend.SAMPLE in sources
+    results = [r for r in (minutes_r, forecast_r, active_r, history_r) if r]
+    any_sample = any(r.source == backend.SAMPLE for r in results)
 
     head_l, head_r = st.columns([3, 2])
     head_l.markdown("## Support agent: spend monitor")
@@ -161,35 +197,49 @@ def dashboard():
         unsafe_allow_html=True,
     )
     if any_sample:
+        reasons = sorted({r.note for r in results if r.source == backend.SAMPLE and r.note})
         st.warning("Some panels show **SAMPLE DATA** because the real modules aren't connected yet. "
-                   "Don't present these numbers as results.", icon="⚠️")
+                   "Don't present these numbers as results."
+                   + ("\n\n" + "\n".join(f"- {x}" for x in reasons) if reasons else ""),
+                   icon="⚠️")
 
-    df = pd.DataFrame([m.__dict__ for m in minutes_r.value]) if minutes_r else pd.DataFrame()
+    df = (pd.DataFrame([m.model_dump() for m in minutes_r.value])
+          if minutes_r and minutes_r.value else pd.DataFrame())
     fc = forecast_r.value if forecast_r else None
+    if forecast_r and fc is None:
+        st.info(f"Forecast: {forecast_r.note}")
     history = history_r.value if history_r else []
 
     # ---- 1. KPIs + budget warning
     if not df.empty:
-        spent = float(df["cost_usd"].sum())
-        rate = float(df["cost_usd"].tail(5).mean())
-        proj = (fc.total_p90 if (use_p90 and fc and fc.total_p90 is not None)
-                else (fc.total_p50 if fc else None))
+        known = df["cost_usd"].dropna()
+        unknown_n = int(df["cost_usd"].isna().sum())
+        spent = float(known.sum())
+        rate = float(known.tail(5).mean()) if len(known) else None
+        start_rate = float(known.head(5).mean()) if len(known) else None
+        proj = (fc.total_p90 if use_p90 else fc.total_p50) if fc else None
         k = st.columns(5)
-        k[0].metric("Spent so far", fmt_usd(spent, 3))
-        k[1].metric("Spend rate (5-min avg)", f"{fmt_usd(rate)}/min",
-                    delta=f"{(rate / df['cost_usd'].head(5).mean() - 1) * 100:+.0f}% vs start",
+        k[0].metric("Recorded spend", fmt_usd(spent, 3),
+                    help=f"{unknown_n} minute(s) with unknown cost are not counted as $0.")
+        k[1].metric("Spend rate (last 5 known min)",
+                    f"{fmt_usd(rate)}/min" if rate is not None else "unknown",
+                    delta=(f"{(rate / start_rate - 1) * 100:+.0f}% vs start"
+                           if rate and start_rate else None),
                     delta_color="inverse")
         k[2].metric("Budget remaining", fmt_usd(budget - spent, 3))
         k[3].metric(f"Next 10 min ({'p90' if use_p90 else 'p50'})",
                     fmt_usd(proj, 3) if proj is not None else "n/a",
-                    help=f"p50 {fmt_usd(fc.total_p50, 3)} · p90 {fmt_usd(fc.total_p90, 3)}"
-                    if fc else None)
+                    help=(f"p50 {fmt_usd(fc.total_p50, 3)} · p90 {fmt_usd(fc.total_p90, 3)} "
+                          "(sum of per-minute quantiles)") if fc else None)
         k[4].metric("Active prompt", active_r.value if active_r else "?")
+        if unknown_n:
+            st.caption(f"⚠️ {unknown_n} of {len(df)} minutes have **unknown cost** (missing "
+                       "price or no captured calls). They show as gaps, not $0.")
 
         if proj is not None:
             total = spent + proj
             if total > budget:
-                st.error(f"**Budget warning:** spent {fmt_usd(spent, 3)} + forecast "
+                st.error(f"**Budget warning:** recorded {fmt_usd(spent, 3)} + forecast "
                          f"{fmt_usd(proj, 3)} = **{fmt_usd(total, 3)}** exceeds the "
                          f"{fmt_usd(budget, 2)} budget. *Assumes the workload keeps running "
                          f"as it is now.*", icon="🚨")
@@ -205,35 +255,37 @@ def dashboard():
                                           label_visibility="collapsed") == "Cumulative"
         fig = go.Figure()
         shade_versions(fig, df)
-        y_act = df["cost_usd"].cumsum() if cumulative else df["cost_usd"]
-        fig.add_trace(go.Scatter(x=df["minute"], y=y_act, name="actual",
+        y_act = df["cost_usd"].fillna(0).cumsum() if cumulative else df["cost_usd"]
+        fig.add_trace(go.Scatter(x=df["minute"], y=y_act,
+                                 name="recorded (cumulative)" if cumulative else "actual",
                                  line=dict(color=COLORS["actual"], width=2.5)))
         if fc:
-            offset = float(df["cost_usd"].sum()) if cumulative else 0.0
-            acc = (lambda xs: [offset + sum(xs[: i + 1]) for i in range(len(xs))]) \
-                if cumulative else (lambda xs: xs)
-            if fc.p10 and fc.p90:
-                fig.add_trace(go.Scatter(x=fc.timestamps, y=acc(fc.p90), line=dict(width=0),
-                                         showlegend=False, hoverinfo="skip"))
-                fig.add_trace(go.Scatter(x=fc.timestamps, y=acc(fc.p10), fill="tonexty",
-                                         fillcolor=COLORS["band"], line=dict(width=0),
-                                         name="p10–p90"))
-            fig.add_trace(go.Scatter(x=fc.timestamps, y=acc(fc.p50), name="forecast p50",
+            ts = fc.future_timestamps_utc
+            offset = float(df["cost_usd"].fillna(0).sum()) if cumulative else 0.0
+
+            def acc(xs):
+                if not cumulative:
+                    return xs
+                out, s = [], offset
+                for x in xs:
+                    s += x
+                    out.append(s)
+                return out
+
+            add_band(fig, ts, acc(fc.p10), acc(fc.p90))
+            fig.add_trace(go.Scatter(x=ts, y=acc(fc.p50), name="forecast p50",
                                      line=dict(color=COLORS["forecast"], dash="dash", width=2.5)))
-            fig.add_vline(x=fc.cutoff, line_color="#111827", line_width=1)
-            fig.add_annotation(x=fc.cutoff, y=1, yref="paper", text="forecast cutoff",
+            fig.add_vline(x=fc.cutoff_utc, line_color="#111827", line_width=1)
+            fig.add_annotation(x=fc.cutoff_utc, y=1, yref="paper", text="forecast cutoff",
                                showarrow=False, xanchor="right", yanchor="bottom",
                                font=dict(size=11))
         if cumulative:
             fig.add_hline(y=budget, line_color=COLORS["budget"], line_dash="dot",
                           annotation_text=f"budget {fmt_usd(budget, 2)}")
         mark_approvals(fig, history)
-        st.plotly_chart(base_layout(fig, 380, "USD" if cumulative else "USD / min"),
-                        width="stretch")
+        st.plotly_chart(base_layout(fig, 380, "USD" if cumulative else "USD / min"), width="stretch")
         if fc:
-            st.caption(f"Forecast `{fc.id}` · model `{fc.model}` · metric `{fc.metric}` · "
-                       f"made {fc.created_at:%H:%M} UTC · {source_badge(forecast_r.source)}",
-                       unsafe_allow_html=True)
+            st.caption(provenance(fc) + " " + source_badge(forecast_r), unsafe_allow_html=True)
 
         # ---- 3. Supporting charts
         c1, c2 = st.columns(2)
@@ -244,7 +296,7 @@ def dashboard():
             mark_approvals(f, history)
             st.plotly_chart(base_layout(f, 240, "tokens"), width="stretch")
         with c2:
-            st.markdown("##### Avg worker run duration")
+            st.markdown("##### Avg worker call duration")
             f = go.Figure(go.Scatter(x=df["minute"], y=df["avg_duration_ms"] / 1000,
                                      line=dict(color="#0f766e")))
             shade_versions(f, df)
@@ -269,11 +321,12 @@ def dashboard():
                     + (f"&nbsp; prompt <b>{rec.current_prompt_version}</b> → "
                        f"<b>{rec.proposed_prompt_version}</b>"
                        if rec.action == Action.ROLLBACK_PROMPT else "")
-                    + f"&nbsp;&nbsp;{source_badge(rec_r.source)}",
+                    + f"&nbsp;&nbsp;{source_badge(rec_r)}",
                     unsafe_allow_html=True,
                 )
                 st.markdown(f"> {rec.explanation}")
-                meta = f"`{rec.id}` · based on forecast `{rec.forecast_id}` · {rec.created_at:%H:%M} UTC"
+                meta = (f"`{rec.id}` · based on forecast `{rec.forecast_id[:12]}` · "
+                        f"{rec.created_at:%H:%M} UTC")
                 if rec.trace_url:
                     meta += f" · [supervisor trace ↗]({rec.trace_url})"
                 st.caption(meta)
@@ -316,7 +369,7 @@ def dashboard():
         elif history_r:
             st.caption("No decisions yet.")
         if history_r:
-            st.markdown(source_badge(history_r.source), unsafe_allow_html=True)
+            st.markdown(source_badge(history_r), unsafe_allow_html=True)
 
     st.divider()
 
@@ -341,51 +394,55 @@ def dashboard():
                 "median latency": lambda e: e.median_latency_ms / 1000,
                 "accuracy": lambda e: e.accuracy * 100,
             }[metric or "avg cost"]
-            f = go.Figure(go.Bar(x=[e.prompt_version for e in evs], y=[getter(e) for e in evs],
+            vals = [getter(e) for e in evs]
+            f = go.Figure(go.Bar(x=[e.prompt_version for e in evs], y=vals,
                                  marker_color=["#22c55e" if e.prompt_version == "v1" else "#ef4444"
                                                for e in evs],
-                                 text=[f"{getter(e):,.4g}" for e in evs], textposition="outside"))
+                                 text=["unknown" if v is None else f"{v:,.4g}" for v in vals],
+                                 textposition="outside"))
             st.plotly_chart(base_layout(f, 260), width="stretch")
             st.caption("Measured on real calls, not inferred from the forecast. "
                        "Latency is reported as observed and isn't promised. "
-                       + source_badge(ev_r.source), unsafe_allow_html=True)
+                       + source_badge(ev_r), unsafe_allow_html=True)
 
     with right:
         st.markdown("### Backtest: frozen 10-minute holdout")
         bt_r = load("Backtest", cached_backtest)
-        if bt_r:
+        if bt_r and bt_r.value is None:
+            st.info(bt_r.note or "No backtest yet.")
+        if bt_r and bt_r.value:
             bt = bt_r.value
-            win = bt.mae_model <= bt.mae_baseline
             m = st.columns(3)
-            m[0].metric("MAE Timestral", f"{fmt_usd(bt.mae_model, 5)}/min")
-            m[1].metric("MAE baseline", f"{fmt_usd(bt.mae_baseline, 5)}/min",
-                        help="Average of the previous 5 minutes, repeated forward")
-            m[2].metric("10-min total: pred / actual",
-                        f"{fmt_usd(sum(bt.predicted), 3)} / {fmt_usd(sum(bt.actual), 3)}")
+            m[0].metric("MAE Timestral", f"{fmt_usd(bt.mae_usd_per_min, 5)}/min")
+            m[1].metric("MAE baseline", f"{fmt_usd(bt.baseline_mae_usd_per_min, 5)}/min",
+                        help="Average of the 5 preceding known minutes, repeated forward")
+            m[2].metric("Total: pred / actual",
+                        f"{fmt_usd(bt.predicted_total_usd_observed_minutes, 3)} / "
+                        f"{fmt_usd(bt.actual_total_usd_observed_minutes, 3)}",
+                        help="Summed over the observed holdout minutes only")
             f = go.Figure()
             if bt.history:
-                f.add_trace(go.Scatter(x=bt.history_timestamps, y=bt.history, name="input (seen)",
-                                       line=dict(color="#94a3b8")))
+                f.add_trace(go.Scatter(x=bt.history_timestamps, y=bt.history,
+                                       name="input (seen)", line=dict(color="#94a3b8")))
             if bt.predicted_p10 and bt.predicted_p90:
-                f.add_trace(go.Scatter(x=bt.timestamps, y=bt.predicted_p90, line=dict(width=0),
-                                       showlegend=False, hoverinfo="skip"))
-                f.add_trace(go.Scatter(x=bt.timestamps, y=bt.predicted_p10, fill="tonexty",
-                                       fillcolor=COLORS["band"], line=dict(width=0),
-                                       name="p10–p90"))
+                add_band(f, bt.timestamps, bt.predicted_p10, bt.predicted_p90)
             f.add_trace(go.Scatter(x=bt.timestamps, y=bt.actual, name="actual (hidden)",
                                    line=dict(color=COLORS["actual"], width=2.5)))
             f.add_trace(go.Scatter(x=bt.timestamps, y=bt.predicted, name="Timestral p50",
                                    line=dict(color=COLORS["forecast"], dash="dash", width=2.5)))
             f.add_trace(go.Scatter(x=bt.timestamps, y=bt.baseline, name="baseline",
                                    line=dict(color=COLORS["baseline"], dash="dot")))
-            f.add_vline(x=bt.cutoff, line_color="#111827", line_width=1)
+            if bt.cutoff_utc:
+                f.add_vline(x=bt.cutoff_utc, line_color="#111827", line_width=1)
             st.plotly_chart(base_layout(f, 300, "USD / min"), width="stretch")
-            verdict = ("Timestral beat the baseline." if win
+            verdict = ("Timestral beat the baseline." if bt.model_beats_baseline
                        else "**The baseline beat Timestral on this holdout.** We report it as measured.")
-            st.caption(f"{verdict} Forecast `{bt.forecast_id}` was frozen at "
-                       f"{bt.cutoff:%H:%M} UTC, and the holdout minutes were never in its input. "
-                       f"This is a small prototype sample. {source_badge(bt_r.source)}",
-                       unsafe_allow_html=True)
+            st.caption(
+                f"{verdict} Protocol **{bt.protocol}** · scored on {bt.n_observed}/{bt.n_targets} "
+                f"known minutes · p10–p90 coverage {bt.p10_p90_coverage:.0%} · forecast "
+                f"`{bt.forecast_id[:12]}`. The holdout minutes were never in the input. "
+                f"This is a small prototype sample. {source_badge(bt_r)}",
+                unsafe_allow_html=True)
 
     st.divider()
 
@@ -402,29 +459,11 @@ def dashboard():
                 "cost_usd": st.column_config.NumberColumn("cost", format="$%.5f"),
             },
         )
-        st.markdown(source_badge(tr_r.source), unsafe_allow_html=True)
+        st.markdown(source_badge(tr_r), unsafe_allow_html=True)
     with st.expander("Forecast inputs & SQL"):
         if fc:
-            st.write(f"Forecast `{fc.id}` · cutoff {fc.cutoff:%Y-%m-%d %H:%M} UTC · "
-                     f"{len(df)} input minutes · horizon {len(fc.timestamps)} min")
-        st.code(_sql_text(), language="sql")
-
-
-def _sql_text() -> str:
-    try:
-        import ingest  # noqa: PLC0415
-        return getattr(ingest, "MINUTE_SUMMARY_SQL")
-    except (ImportError, AttributeError):
-        return ("-- Reference query (ingest.MINUTE_SUMMARY_SQL replaces this once it exists)\n"
-                "SELECT toStartOfMinute(timestamp) AS minute,\n"
-                "       count()                    AS runs,\n"
-                "       sum(input_tokens + output_tokens) AS tokens,\n"
-                "       sum(cost_usd)              AS cost_usd,\n"
-                "       avg(duration_ms)           AS avg_duration_ms,\n"
-                "       topK(1)(prompt_version)[1] AS prompt_version\n"
-                "FROM observations FINAL\n"
-                "WHERE role = 'worker' AND is_root\n"
-                "GROUP BY minute ORDER BY minute")
+            st.markdown(provenance(fc), unsafe_allow_html=True)
+        st.code(backend.MINUTE_SUMMARY_SQL, language="sql")
 
 
 def _decide(rec, approved: bool):
