@@ -55,21 +55,26 @@ Part A functions the dashboard already uses unchanged:
 ## Part B: `src/supervisor/` (used as it is)
 
 ```python
-recommend(forecast_b, current_cost, budget, current_prompt, evaluations, *, decider=call_mistral) -> dict
+recommend(forecast_b, decision_context, evaluations=None, *, min_quality_samples=None) -> dict
 Controls(path).init_worker(agent_id) / get_worker(agent_id) / register(rec) / decide(id, *, approved, actor)
 ```
-- The dashboard's **Ask supervisor** button calls `recommend()` with:
-  - `load_part_b_forecast` for the newest langfuse forecast
-  - the block 1 worker `cost_usd`
-  - the operator's budget
-  - the active prompt
-  - `to_b_evaluations(get_prompt_evals())`
-- It then calls `Controls.register()`. The button stays disabled while spend or forecast is unavailable, so no 0 is ever sent in place of an unknown value.
-- The state DB is `AGENTWATCH_STATE_DB`, defaulting to `agentwatch.db`. SAMPLE mode uses a temporary DB.
-- **Request to B:** add `Controls.list_recommendations()` and `Controls.history()`. Until then the dashboard reads the
-  `recommendations` and `audit` tables read-only.
-- **Note for B and A:** `Controls` rejects recommendations whose forecast cutoff is older than `ttl_seconds` (120 s).
-  So the live demo needs a forecast saved within the last 2 minutes before you click "Ask supervisor".
+
+- The dashboard reads A's persisted nine-field forecast in LIVE. The separate seven-field
+  context follows [Part B's schema](../src/supervisor/README.md): worker ID, active prompt
+  (`V1`/`V2`), next-ten-minute budget, recent cost rate, measured accuracy and its sample
+  size, and approved quality floor. The recent rate averages only known costs among the
+  last five minute buckets. No known costs means null, not zero.
+- Set `AGENTWATCH_QUALITY_MINIMUM` to the team's agreed accuracy floor (0–1) in LIVE.
+  Set `AGENTWATCH_MIN_QUALITY_SAMPLES` only once the team has agreed a positive minimum;
+  otherwise quality-driven actions and rollback stay unavailable. SAMPLE uses a 0.90
+  floor and 10 fixture tickets and never calls Langfuse, ClickHouse or Mistral for decisions.
+- Budget risk uses only the next-ten-minute P50 total, strictly greater than the budget;
+  historical spend and P90 are not added. The request stays disabled while the forecast
+  or worker spend is unavailable.
+- Wait for a live cutoff to start. Request and approve within the controls TTL (120 s)
+  of that cutoff. Use a separate forecast ID for the mature ten-minute backtest.
+  The state DB is `AGENTWATCH_STATE_DB` (default `agentwatch.db`); use the same absolute
+  path for dashboard and worker on the demo host. SAMPLE uses a separate temporary DB.
 
 ## Part D: `src/worker/evaluate.py`
 
@@ -81,3 +86,17 @@ def get_prompt_evals() -> list[dict]:
 ```
 The dashboard converts these to B's `{accuracy_v1, accuracy_v2, avg_cost_v1, avg_cost_v2}` using
 `contracts.to_b_evaluations`. Missing numbers are left out, not set to 0.
+
+## Local demo without live data
+
+1. Install `requirements.txt` and launch `python -m streamlit run src/dashboard/app.py`
+   without ClickHouse credentials (or set `AGENTWATCH_FORCE_SAMPLE=1`). Select **demo: full story**.
+   The dashboard SAMPLE series, old illustrative holdout example, and decisions are fixtures,
+   not model or worker performance. With the demo budget below its ten-minute P50 total,
+   request a recommendation, then explicitly approve or reject. Approval changes V2 to V1
+   in the temporary SQLite DB; rejection leaves V2 unchanged. Reset sample approvals to repeat.
+2. Separately, install the native CPU Torch wheel and `requirements-agentwatch.txt`. Run
+   `python demo_timestral_synthetic.py` from the repository root. This runs pinned Timestral-5M
+   on 60 fixture minutes (2 masked), converts P50 through A → B, and validates a synthetic
+   recommendation and rejection in temporary SQLite. The labelled JSON is local only;
+   no hosted calls, no persistence, and no use of the live `--for-b` export.
