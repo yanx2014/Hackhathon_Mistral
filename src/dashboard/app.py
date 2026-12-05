@@ -24,10 +24,13 @@ from src.dashboard import ui  # noqa: E402
 st.set_page_config(page_title="AgentWatch", page_icon=":material/monitoring:", layout="wide")
 
 HERE = Path(__file__).parent
+dashboard_page = st.Page(HERE / "views/dashboard.py", title="Dashboard",
+                         icon=":material/monitoring:", default=True)
 page = st.navigation([
-    st.Page(HERE / "views/dashboard.py", title="Dashboard", icon=":material/monitoring:", default=True),
+    dashboard_page,
     st.Page(HERE / "views/assistant.py", title="Assistant", icon=":material/forum:"),
 ])
+st.session_state["aw_dashboard_page"] = dashboard_page   # for links from other pages
 ui.inject_css()
 ui.sidebar()
 page.run()

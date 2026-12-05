@@ -225,34 +225,56 @@ class AppSmokeTest(unittest.TestCase):
         self.assertFalse(at.exception, [e.value for e in at.exception])
         return at
 
+    @staticmethod
+    def _btn(at, prefix):
+        return next(b for b in at.button if (b.key or "").startswith(prefix))
+
+    @staticmethod
+    def _tiles(at):
+        return next(m.value for m in at.markdown if 'class="aw-tiles"' in m.value)
+
+    def test_status_bar_never_shows_zero_for_unknown_budget(self):
+        tiles = self._run("current")
+        tiles = self._tiles(tiles)
+        self.assertIn("unavailable", tiles)
+        self.assertNotIn("$0.000", tiles)
+        self.assertIn("No decision yet", tiles)
+
+    def test_status_bar_shows_waiting_decision_after_ask(self):
+        at = self._run("demo")
+        at.button(key="big-ask").click().run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        self.assertIn("Decision waiting", self._tiles(at))
+        self.assertIn("OVER budget", self._tiles(at))
+
     def test_current_scenario_shows_unavailable(self):
         at = self._run("current")
         metrics = {m.label: m.value for m in at.metric}
         self.assertEqual(metrics["Worker cost"], "unavailable")
         self.assertEqual(metrics["Worker requests"], "0")
-        ask = next(b for b in at.button if b.label.startswith("🧠"))
+        ask = at.button(key="big-ask")
         self.assertTrue(ask.disabled)
         self.assertTrue(any("agent_role=unknown" in c.value for c in at.caption))
 
     def test_demo_scenario_ask_and_approve(self):
         at = self._run("demo")
         at.sidebar.number_input[0].set_value(0.10).run()
-        next(b for b in at.button if b.label.startswith("🧠")).click().run()
+        at.button(key="big-ask").click().run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
-        next(b for b in at.button if b.label.startswith("✅")).click().run()
+        self._btn(at, "big-approve-").click().run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
         self.assertEqual({m.label: m.value for m in at.metric}["Active prompt"], "V1")
-        self.assertFalse([b for b in at.button if b.label.startswith("✅")], "no approve after decision")
+        self.assertFalse([b for b in at.button if (b.key or "").startswith("big-approve-")], "no approve after decision")
 
 
     def test_demo_scenario_ask_and_reject(self):
         at = self._run("demo")
         at.sidebar.number_input[0].set_value(0.10).run()
-        next(b for b in at.button if b.label.startswith("🧠")).click().run()
-        next(b for b in at.button if b.label.startswith("✖ Reject")).click().run()
+        at.button(key="big-ask").click().run()
+        self._btn(at, "big-reject-").click().run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
         self.assertEqual({m.label: m.value for m in at.metric}["Active prompt"], "V2")
-        self.assertFalse([b for b in at.button if b.label.startswith("✅")])
+        self.assertFalse([b for b in at.button if (b.key or "").startswith("big-approve-")])
 
 
 class DecisionInputTests(unittest.TestCase):

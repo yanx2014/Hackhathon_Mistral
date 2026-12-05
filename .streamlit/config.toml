@@ -3,13 +3,23 @@ toolbarMode = "minimal"   # hides "Deploy"
 
 [theme]
 base = "light"
-primaryColor = "#111827"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f7f7f8"
-textColor = "#111827"
-borderColor = "#e5e7eb"
-baseRadius = "0.6rem"
+primaryColor = "#FF7000"            # Mistral-style orange: actions
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EAF6FF" # sky tint: sidebar, inputs
+textColor = "#0B1B2B"               # navy
+linkColor = "#0369A1"
+borderColor = "#0B1B2B33"
+baseRadius = "none"                 # pixel look: square corners
 font = "sans-serif"
+headingFont = "'Pixelify Sans', 'Courier New', monospace"  # loaded in ui.BASE_CSS
+blueColor = "#0369A1"
+orangeColor = "#FF7000"
+redColor = "#E8440B"
+greenColor = "#0EA5A4"
+
+[theme.sidebar]
+backgroundColor = "#EAF6FF"
+secondaryBackgroundColor = "#FFFFFF"
 
 [browser]
 gatherUsageStats = false
