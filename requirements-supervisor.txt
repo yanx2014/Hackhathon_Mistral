@@ -1,0 +1,5 @@
+mistralai
+langfuse>=3
+python-dotenv
+clickhouse-connect
+pytest

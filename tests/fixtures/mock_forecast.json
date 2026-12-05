@@ -1,0 +1,1 @@
+{"forecast_id":"forecast_001","agent_id":"support-agent","metric":"cost","unit":"USD/min","model_name":"timestral","cutoff_timestamp":"2026-12-05T12:00:00+01:00","interval_seconds":60,"horizon":10,"predicted_values":[0.04,0.05,0.06,0.06,0.07,0.07,0.08,0.09,0.09,0.11],"predicted_total":0.72}

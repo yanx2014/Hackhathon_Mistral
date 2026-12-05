@@ -1,0 +1,71 @@
+import json, sqlite3
+from datetime import datetime, timezone
+from contextlib import contextmanager
+from uuid import uuid4
+from .supervisor import validate_decision, build_context
+
+class Controls:
+    '''Single-host MVP. The worker must read this same SQLite state before each run.'''
+    def __init__(self,path='agentwatch.db',ttl_seconds=120):
+        self.path=path; self.ttl=ttl_seconds
+        with self.tx() as c:
+            c.executescript('''CREATE TABLE IF NOT EXISTS worker(agent_id TEXT PRIMARY KEY,prompt TEXT NOT NULL,paused INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS recommendations(id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL,revision INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,payload TEXT NOT NULL,sent INTEGER NOT NULL DEFAULT 0);''')
+    @contextmanager
+    def tx(self):
+        c=sqlite3.connect(self.path,timeout=10,isolation_level=None)
+        c.row_factory=sqlite3.Row
+        try:
+            c.execute('BEGIN IMMEDIATE'); yield c; c.commit()
+        except BaseException: c.rollback(); raise
+        finally: c.close()
+    def init_worker(self,agent_id,prompt='v2'):
+        if prompt not in ('v1','v2'): raise ValueError('Unknown prompt')
+        with self.tx() as c: c.execute('INSERT OR IGNORE INTO worker(agent_id,prompt) VALUES (?,?)',(agent_id,prompt))
+    def get_worker(self,agent_id):
+        with self.tx() as c:
+            row=c.execute('SELECT * FROM worker WHERE agent_id=?',(agent_id,)).fetchone()
+            if row is None: raise ValueError('Unknown worker')
+            return dict(row)
+    def _audit(self,c,r,status,actor):
+        event={'event_id':str(uuid4()),'timestamp':datetime.now(timezone.utc).isoformat(),'recommendation_id':r['recommendation_id'],'agent_id':r['agent_id'],'status':status,'actor':actor,'recommendation':r}
+        c.execute('INSERT INTO audit(id,payload) VALUES (?,?)',(event['event_id'],json.dumps(event)))
+    def _fresh(self,r):
+        now=datetime.now(timezone.utc)
+        for key in ('created_at','cutoff_timestamp'):
+            age=(now-datetime.fromisoformat(r[key])).total_seconds()
+            if not 0<=age<=self.ttl: raise ValueError('Expired or future recommendation/forecast')
+    def register(self,r):
+        # Trusted server-side call only; never register a browser-supplied payload.
+        ctx=r['context']; f=dict(ctx['forecast'],interval_seconds=60,horizon=10)
+        rebuilt=build_context(f,ctx['current_cost_usd'],ctx['budget_usd'],ctx['current_prompt'],ctx['evaluations'])
+        validate_decision({k:r[k] for k in ('action','reason')},rebuilt)
+        if any(r[k]!=v for k,v in {'agent_id':f['agent_id'],'forecast_id':f['forecast_id'],'cutoff_timestamp':f['cutoff_timestamp'],'current_prompt':ctx['current_prompt'],'target_prompt':'v1' if r['action']=='ROLLBACK_PROMPT' else None,'status':'PENDING'}.items()): raise ValueError('Inconsistent recommendation')
+        self._fresh(r)
+        with self.tx() as c:
+            w=c.execute('SELECT * FROM worker WHERE agent_id=?',(r['agent_id'],)).fetchone()
+            if not w or w['prompt']!=r['current_prompt'] or w['paused']: raise ValueError('Worker state mismatch')
+            c.execute('INSERT INTO recommendations VALUES (?,?,?,?)',(r['recommendation_id'],json.dumps(r),'PENDING',w['revision']))
+            self._audit(c,r,'PENDING','supervisor')
+        return r['recommendation_id']
+    def decide(self,recommendation_id,*,approved,actor):
+        # Dashboard must authenticate/authorize actor and call only on explicit click.
+        if type(approved) is not bool or not isinstance(actor,str) or not actor.strip(): raise ValueError('Explicit decision and actor required')
+        with self.tx() as c:
+            row=c.execute('SELECT * FROM recommendations WHERE id=?',(recommendation_id,)).fetchone()
+            if not row: raise ValueError('Unknown recommendation')
+            if row['status']!='PENDING': return row['status']
+            r=json.loads(row['payload'])
+            status='REJECTED'
+            if approved:
+                self._fresh(r)
+                w=c.execute('SELECT * FROM worker WHERE agent_id=?',(r['agent_id'],)).fetchone()
+                if not w or w['revision']!=row['revision'] or w['prompt']!=r['current_prompt'] or w['paused']: raise ValueError('Stale worker state')
+                self._audit(c,r,'APPROVED',actor)
+                if r['action']=='ROLLBACK_PROMPT': c.execute('UPDATE worker SET prompt=?,revision=revision+1 WHERE agent_id=?',('v1',r['agent_id']))
+                elif r['action']=='PAUSE': c.execute('UPDATE worker SET paused=1,revision=revision+1 WHERE agent_id=?',(r['agent_id'],))
+                status='EXECUTED'
+            c.execute('UPDATE recommendations SET status=? WHERE id=?',(status,recommendation_id))
+            self._audit(c,r,status,actor)
+            return status
